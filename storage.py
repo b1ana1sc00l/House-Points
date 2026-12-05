@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,20 @@ class Storage:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    @contextmanager
+    def _db(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialise(self):
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS members (
@@ -61,7 +74,7 @@ class Storage:
             """)
 
     def get_member(self, guild_id: int, user_id: int) -> dict[str, Any]:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             row = db.execute(
                 "SELECT * FROM members WHERE guild_id=? AND user_id=?",
                 (guild_id, user_id),
@@ -73,7 +86,7 @@ class Storage:
     def set_house(self, guild_id: int, user_id: int, house: str | None):
         if house is not None and house not in HOUSES:
             raise ValueError("Unknown house.")
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("""
                 INSERT INTO members (guild_id, user_id, house)
                 VALUES (?, ?, ?)
@@ -82,7 +95,7 @@ class Storage:
             """, (guild_id, user_id, house))
 
     def save_report(self, guild_id: int, user_id: int, house: str, report: dict):
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 INSERT INTO members (guild_id, user_id, house)
@@ -100,7 +113,7 @@ class Storage:
             db.commit()
 
     def get_report(self, guild_id: int, user_id: int) -> dict | None:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             row = db.execute(
                 "SELECT report_json FROM sorting_reports WHERE guild_id=? AND user_id=?",
                 (guild_id, user_id),
@@ -108,7 +121,7 @@ class Storage:
             return json.loads(row["report_json"]) if row else None
 
     def get_house_points(self, guild_id: int, house: str) -> int:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             row = db.execute(
                 "SELECT points FROM house_points WHERE guild_id=? AND house=?",
                 (guild_id, house),
@@ -121,7 +134,7 @@ class Storage:
     ):
         if house not in HOUSES or amount == 0:
             raise ValueError("A valid house and non-zero amount are required.")
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 INSERT INTO members (guild_id, user_id, house, member_points)
@@ -149,7 +162,7 @@ class Storage:
     ):
         if house not in HOUSES or amount == 0:
             raise ValueError("A valid house and non-zero amount are required.")
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 INSERT INTO house_points (guild_id, house, points) VALUES (?, ?, ?)
@@ -164,7 +177,7 @@ class Storage:
             db.commit()
 
     def house_leaderboard(self, guild_id: int) -> list[tuple[str, int]]:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             rows = db.execute(
                 "SELECT house, points FROM house_points WHERE guild_id=?",
                 (guild_id,),
@@ -174,7 +187,7 @@ class Storage:
                       key=lambda item: item[1], reverse=True)
 
     def user_leaderboard(self, guild_id: int, limit: int = 10) -> list[dict]:
-        with self._lock, self._connect() as db:
+        with self._lock, self._db() as db:
             rows = db.execute("""
                 SELECT user_id, house, member_points FROM members
                 WHERE guild_id=? AND member_points != 0
