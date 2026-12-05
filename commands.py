@@ -163,6 +163,8 @@ class HouseCupCommands(commands.Cog):
             )
         if not reason.strip():
             return await interaction.response.send_message("Please include a reason.", ephemeral=True)
+        if len(reason.strip()) > 300:
+            return await interaction.response.send_message("Keep the reason to 300 characters or fewer.", ephemeral=True)
 
         signed = amount if entry_type == "award" else -amount
         if member is not None:
@@ -199,7 +201,7 @@ class HouseCupCommands(commands.Cog):
     @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
     async def add_points(
         self, interaction: discord.Interaction, amount: app_commands.Range[int, 1, 10000],
-        reason: app_commands.Range[str, 1, 300],
+        reason: str,
         member: discord.Member | None = None, house: str | None = None,
     ):
         await self._change_points(interaction, amount, reason, member, house, "award")
@@ -211,7 +213,7 @@ class HouseCupCommands(commands.Cog):
     @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
     async def remove_points(
         self, interaction: discord.Interaction, amount: app_commands.Range[int, 1, 10000],
-        reason: app_commands.Range[str, 1, 300],
+        reason: str,
         member: discord.Member | None = None, house: str | None = None,
     ):
         await self._change_points(interaction, amount, reason, member, house, "deduction")
