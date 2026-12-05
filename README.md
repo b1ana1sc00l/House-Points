@@ -8,7 +8,9 @@ A Harry Potter-inspired Discord bot for house sorting and house points.
 - `/sortinfo` — view your saved trait scores and checked quote evidence.
 - `/houseinfo` — view a house's current points and members.
 - `/addpoints` and `/removepoints` — award or deduct member points (which also affect their house) or house-only points.
-- `/leaderboard` — show the house or member leaderboard.
+- `/house leaderboard` — show the house leaderboard.
+- `/user leaderboard` — show the member leaderboard.
+- `/leaderboard` — combined menu for either leaderboard.
 - SQLite persistence for assignments, reports, points and point history.
 - Manual house-role changes synchronise the saved house assignment.
 - A small HTTP health endpoint for hosting platforms.
