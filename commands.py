@@ -29,6 +29,9 @@ def can_manage_points(member: discord.Member) -> bool:
 
 
 class HouseCupCommands(commands.Cog):
+    house = app_commands.Group(name="house", description="House-related commands")
+    user = app_commands.Group(name="user", description="Member-related commands")
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
