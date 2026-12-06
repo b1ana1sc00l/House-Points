@@ -36,12 +36,19 @@ class HouseCupCommands(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="sort", description="Discover which Hogwarts house suits you.")
-    async def sort_member(self, interaction: discord.Interaction):
+    @app_commands.describe(member="The server member to sort (defaults to you)")
+    async def sort_member(
+        self, interaction: discord.Interaction, member: discord.Member | None = None
+    ):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return await interaction.response.send_message(
                 "Sorting is only available inside a server.", ephemeral=True
             )
-        member = interaction.user
+        member = member or interaction.user
+        if member.bot:
+            return await interaction.response.send_message(
+                "I can't sort bot accounts.", ephemeral=True
+            )
         await interaction.response.defer(ephemeral=True, thinking=True)
 
         collected = []
@@ -98,6 +105,7 @@ class HouseCupCommands(commands.Cog):
         )
         await interaction.followup.send(
             f"## The Sorting Hat has spoken: {house}!\n"
+            f"**Sorted member:** {member.mention}\n\n"
             f"{report['summary']}\n\n{scores}\n\n"
             "_This is a fun fictional sorting, not a scientific personality assessment. "
             "I only considered messages in channels I can read._",
