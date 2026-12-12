@@ -57,14 +57,16 @@ class HouseCupCommands(commands.Cog):
             if not (permissions.view_channel and permissions.read_message_history):
                 continue
             try:
-                async for message in channel.history(limit=100, oldest_first=False):
+                # Fetch the full message history available to the bot in this channel.
+                async for message in channel.history(limit=None, oldest_first=True):
                     if message.author.id == member.id and message.content.strip():
                         collected.append((message.created_at, message.content.strip()))
             except (discord.Forbidden, discord.HTTPException):
                 continue
 
         collected.sort(key=lambda item: item[0])
-        source_messages = [content for _, content in collected[-120:]]
+        # Pass every collected message to the sorting pipeline; it batches long histories.
+        source_messages = [content for _, content in collected]
         try:
             report = await sort_messages(
                 self.bot.config.groq_api_key, member.display_name, source_messages
