@@ -52,12 +52,30 @@ class HouseCupCommands(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
 
         collected = []
-        for channel in interaction.guild.text_channels:
+        # Include regular text channels, active threads, and archived threads
+        # the bot is permitted to access.
+        channels_to_scan = {channel.id: channel for channel in interaction.guild.text_channels}
+        channels_to_scan.update({thread.id: thread for thread in interaction.guild.threads})
+
+        archive_parents = list(interaction.guild.text_channels)
+        archive_parents.extend(getattr(interaction.guild, "forum_channels", []))
+        for parent in archive_parents:
+            archived_threads = getattr(parent, "archived_threads", None)
+            if archived_threads is None:
+                continue
+            for private in (False, True):
+                try:
+                    async for thread in archived_threads(limit=None, private=private):
+                        channels_to_scan[thread.id] = thread
+                except (discord.Forbidden, discord.HTTPException, TypeError):
+                    continue
+
+        for channel in channels_to_scan.values():
             permissions = channel.permissions_for(interaction.guild.me)
             if not (permissions.view_channel and permissions.read_message_history):
                 continue
             try:
-                # Fetch the full message history available to the bot in this channel.
+                # Fetch the full message history available to the bot in this channel/thread.
                 async for message in channel.history(limit=None, oldest_first=True):
                     if message.author.id == member.id and message.content.strip():
                         collected.append((message.created_at, message.content.strip()))
