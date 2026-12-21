@@ -127,7 +127,7 @@ class HouseCupCommands(commands.Cog):
                             channel_read += 1
                             if message.author.id == member.id and message.content.strip():
                                 messages_by_channel.setdefault(channel.id, []).append(
-                                    (message.created_at, message.content.strip())
+                                    (message.id, message.created_at.isoformat(), message.content.strip())
                                 )
                                 matched_messages += 1
                     except (discord.Forbidden, discord.HTTPException) as exc:
@@ -156,12 +156,24 @@ class HouseCupCommands(commands.Cog):
 
                 stage = "message sampling"
                 sampling_started = time.perf_counter()
-                total_found = sum(len(messages) for messages in messages_by_channel.values())
-                source_messages = balanced_message_sample(messages_by_channel)
+                newly_found = sum(len(messages) for messages in messages_by_channel.values())
+                new_records = [
+                    (message_id, channel_id, created_at, content)
+                    for channel_id, messages in messages_by_channel.items()
+                    for message_id, created_at, content in messages
+                ]
+                newly_stored = self.bot.storage.store_sorting_messages(
+                    interaction.guild.id, member.id, new_records
+                )
+                source_messages = self.bot.storage.get_sorting_messages(
+                    interaction.guild.id, member.id
+                )
+                total_found = len(source_messages)
                 logger.info(
-                    "SORT TIMING guild=%s member=%s stage=sampling seconds=%.3f matched=%s selected=%s",
+                    "SORT TIMING guild=%s member=%s stage=sampling seconds=%.3f "
+                    "newly_found=%s newly_stored=%s cumulative_stored=%s",
                     interaction.guild.id, member.id, time.perf_counter() - sampling_started,
-                    total_found, len(source_messages)
+                    newly_found, newly_stored, total_found
                 )
                 if len(source_messages) < 20:
                     return await interaction.followup.send(
@@ -173,8 +185,8 @@ class HouseCupCommands(commands.Cog):
                 stage = "Groq assessment"
                 groq_started = time.perf_counter()
                 logger.info(
-                    "SORT START guild=%s member=%s selected_messages=%s",
-                    interaction.guild.id, member.id, len(source_messages)
+                    "SORT START guild=%s member=%s cumulative_messages=%s newly_stored=%s",
+                    interaction.guild.id, member.id, len(source_messages), newly_stored
                 )
                 try:
                     report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
@@ -221,7 +233,8 @@ class HouseCupCommands(commands.Cog):
                     f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
                     f"{report['summary']}\n\n{scores}\n\n"
                     f"_This is a fun fictional sorting, not a scientific personality assessment. "
-                    f"Analysed {len(source_messages)} of {total_found} available messages across {scanned_channels} accessible channels/threads._",
+                    f"Analysed {len(source_messages)} stored messages, including {newly_stored} newly collected this run, "
+                    f"across {scanned_channels} accessible channels/threads._",
                     ephemeral=True)
         except TimeoutError:
             logger.error(
