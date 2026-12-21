@@ -123,7 +123,52 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
             model=MODEL,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.35,
-            response_format={"type": "json_object"},
+            max_completion_tokens=2048,
+            reasoning_effort="low",
+            reasoning_format="hidden",
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "house_sorting_report",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "traits": {
+                                "type": "object",
+                                "properties": {
+                                    trait: {
+                                        "type": "object",
+                                        "properties": {
+                                            "score": {"type": "integer"},
+                                            "evidence": {"type": "string"},
+                                            "explanation": {"type": "string"},
+                                        },
+                                        "required": ["score", "evidence", "explanation"],
+                                        "additionalProperties": False,
+                                    }
+                                    for trait in (
+                                        "courage", "nerve", "determination",
+                                        "loyalty", "fairness", "patience",
+                                        "curiosity", "wit", "creativity",
+                                        "ambition", "resourcefulness", "strategic_thinking",
+                                    )
+                                },
+                                "required": [
+                                    "courage", "nerve", "determination",
+                                    "loyalty", "fairness", "patience",
+                                    "curiosity", "wit", "creativity",
+                                    "ambition", "resourcefulness", "strategic_thinking",
+                                ],
+                                "additionalProperties": False,
+                            },
+                            "summary": {"type": "string"},
+                        },
+                        "required": ["traits", "summary"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
         )
 
     reports = []
