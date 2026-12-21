@@ -136,7 +136,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         )
 
     def request(prompt: str):
-        client = Groq(api_key=api_key)
+        client = Groq(api_key=api_key, timeout=45.0)
         return client.chat.completions.create(
             model=MODEL,
             messages=[{"role": "user", "content": prompt}],
