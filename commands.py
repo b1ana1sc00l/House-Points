@@ -1,5 +1,7 @@
 """Discord commands and natural-language point management for The House Cup."""
 import asyncio
+import logging
+import time
 import unicodedata
 import discord
 from discord import app_commands
@@ -69,9 +71,14 @@ class HouseCupCommands(commands.Cog):
             return await interaction.response.send_message("I can't sort bot accounts.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
 
+        logger = logging.getLogger(__name__)
+        sort_started = time.perf_counter()
+        stage = "starting"
         try:
             async with asyncio.timeout(60):
                 messages_by_channel: dict[int, list[tuple[object, str]]] = {}
+                stage = "channel and thread discovery"
+                discovery_started = time.perf_counter()
                 channels = {c.id: c for c in interaction.guild.text_channels}
                 channels.update({t.id: t for t in interaction.guild.threads})
                 parents = list(interaction.guild.text_channels) + list(getattr(interaction.guild, "forum_channels", []))
@@ -86,23 +93,65 @@ class HouseCupCommands(commands.Cog):
                         except (discord.Forbidden, discord.HTTPException, TypeError):
                             continue
 
+                logger.info(
+                    "SORT TIMING guild=%s member=%s stage=discovery seconds=%.2f channels=%s",
+                    interaction.guild.id, member.id, time.perf_counter() - discovery_started, len(channels)
+                )
+                stage = "Discord message-history scan"
+                scan_started = time.perf_counter()
                 scanned_channels = 0
+                messages_read = 0
+                matched_messages = 0
+                slow_channels = []
                 for channel in channels.values():
                     permissions = channel.permissions_for(interaction.guild.me)
                     if not (permissions.view_channel and permissions.read_message_history):
                         continue
                     scanned_channels += 1
+                    channel_started = time.perf_counter()
+                    channel_read = 0
                     try:
                         async for message in channel.history(limit=None, oldest_first=True):
+                            messages_read += 1
+                            channel_read += 1
                             if message.author.id == member.id and message.content.strip():
                                 messages_by_channel.setdefault(channel.id, []).append(
                                     (message.created_at, message.content.strip())
                                 )
-                    except (discord.Forbidden, discord.HTTPException):
+                                matched_messages += 1
+                    except (discord.Forbidden, discord.HTTPException) as exc:
+                        logger.warning(
+                            "SORT SCAN channel_error guild=%s channel=%s channel_id=%s error=%s",
+                            interaction.guild.id, getattr(channel, "name", "unknown"), channel.id,
+                            type(exc).__name__
+                        )
                         continue
+                    channel_seconds = time.perf_counter() - channel_started
+                    if channel_seconds >= 2:
+                        slow_channels.append((channel_seconds, getattr(channel, "name", "unknown"), channel_read))
 
+                scan_seconds = time.perf_counter() - scan_started
+                logger.info(
+                    "SORT TIMING guild=%s member=%s stage=history_scan seconds=%.2f "
+                    "accessible_channels=%s messages_read=%s target_messages=%s",
+                    interaction.guild.id, member.id, scan_seconds, scanned_channels,
+                    messages_read, matched_messages
+                )
+                for seconds, channel_name, count in sorted(slow_channels, reverse=True)[:5]:
+                    logger.info(
+                        "SORT SLOW_CHANNEL guild=%s member=%s channel=%s messages_read=%s seconds=%.2f",
+                        interaction.guild.id, member.id, channel_name, count, seconds
+                    )
+
+                stage = "message sampling"
+                sampling_started = time.perf_counter()
                 total_found = sum(len(messages) for messages in messages_by_channel.values())
                 source_messages = balanced_message_sample(messages_by_channel)
+                logger.info(
+                    "SORT TIMING guild=%s member=%s stage=sampling seconds=%.3f matched=%s selected=%s",
+                    interaction.guild.id, member.id, time.perf_counter() - sampling_started,
+                    total_found, len(source_messages)
+                )
                 if len(source_messages) < 20:
                     return await interaction.followup.send(
                         f"I found {len(source_messages)} readable text message(s) from {member.mention} "
@@ -110,11 +159,27 @@ class HouseCupCommands(commands.Cog):
                         "Check my View Channel, Read Message History and Message Content Intent permissions.",
                         ephemeral=True,
                     )
+                stage = "Groq assessment"
+                groq_started = time.perf_counter()
+                logger.info(
+                    "SORT START guild=%s member=%s selected_messages=%s",
+                    interaction.guild.id, member.id, len(source_messages)
+                )
                 try:
                     report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
                 except SortingError as exc:
+                    logger.exception(
+                        "SORT FAILED guild=%s member=%s stage=groq_assessment seconds=%.2f",
+                        interaction.guild.id, member.id, time.perf_counter() - groq_started
+                    )
                     return await interaction.followup.send(str(exc), ephemeral=True)
+                logger.info(
+                    "SORT TIMING guild=%s member=%s stage=groq_assessment seconds=%.2f",
+                    interaction.guild.id, member.id, time.perf_counter() - groq_started
+                )
 
+                stage = "house role assignment"
+                assignment_started = time.perf_counter()
                 house = report["house"]
                 role = discord.utils.get(interaction.guild.roles, name=house)
                 if role is None:
@@ -136,6 +201,11 @@ class HouseCupCommands(commands.Cog):
                     return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
 
                 scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
+                logger.info(
+                    "SORT TIMING guild=%s member=%s stage=role_assignment seconds=%.2f total_seconds=%.2f",
+                    interaction.guild.id, member.id, time.perf_counter() - assignment_started,
+                    time.perf_counter() - sort_started
+                )
                 await interaction.followup.send(
                     f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
                     f"{report['summary']}\n\n{scores}\n\n"
@@ -143,6 +213,10 @@ class HouseCupCommands(commands.Cog):
                     f"Analysed {len(source_messages)} of {total_found} available messages across {scanned_channels} accessible channels/threads._",
                     ephemeral=True)
         except TimeoutError:
+            logger.error(
+                "SORT TIMEOUT guild=%s member=%s elapsed_seconds=%.2f stage=%s",
+                interaction.guild.id, member.id, time.perf_counter() - sort_started, stage
+            )
             await interaction.followup.send(
                 "Sorting took longer than 1 minute, so I stopped the assessment. No house was assigned. Please try again later.",
                 ephemeral=True,
