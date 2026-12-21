@@ -8,6 +8,7 @@ from sorting import sort_messages, SortingError
 from storage import HOUSES
 from points_parser import interpret_point_message
 
+SORT_MESSAGE_LIMIT = 1500
 POINTS_ROLES = {
     "Councillor", "Keeper", "Minister For Magic", "Elder",
     "Wundersmith", "Deputy Headmistress",
@@ -28,6 +29,30 @@ def can_manage_points(member: discord.Member) -> bool:
     return member.guild.owner_id == member.id or any(normalise(role.name) in allowed for role in member.roles)
 
 
+def balanced_message_sample(messages_by_channel: dict[int, list[tuple[object, str]]],
+                            limit: int = SORT_MESSAGE_LIMIT) -> list[str]:
+    """Choose up to the total limit, distributing selections across channels."""
+    channels = [sorted(messages, key=lambda item: item[0])
+                for messages in messages_by_channel.values() if messages]
+    selected = []
+    positions = [0] * len(channels)
+    remaining = sum(len(channel) for channel in channels)
+    while len(selected) < limit and remaining:
+        progressed = False
+        for index, channel in enumerate(channels):
+            if len(selected) >= limit:
+                break
+            if positions[index] < len(channel):
+                selected.append(channel[positions[index]])
+                positions[index] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    selected.sort(key=lambda item: item[0])
+    return [content for _, content in selected]
+
+
 class HouseCupCommands(commands.Cog):
     house = app_commands.Group(name="house", description="House information and points")
     user = app_commands.Group(name="user", description="Member information and leaderboards")
@@ -45,7 +70,7 @@ class HouseCupCommands(commands.Cog):
             return await interaction.response.send_message("I can't sort bot accounts.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        collected = []
+        messages_by_channel: dict[int, list[tuple[object, str]]] = {}
         channels = {c.id: c for c in interaction.guild.text_channels}
         channels.update({t.id: t for t in interaction.guild.threads})
         parents = list(interaction.guild.text_channels) + list(getattr(interaction.guild, "forum_channels", []))
@@ -69,15 +94,18 @@ class HouseCupCommands(commands.Cog):
             try:
                 async for message in channel.history(limit=None, oldest_first=True):
                     if message.author.id == member.id and message.content.strip():
-                        collected.append((message.created_at, message.content.strip()))
+                        messages_by_channel.setdefault(channel.id, []).append(
+                            (message.created_at, message.content.strip())
+                        )
             except (discord.Forbidden, discord.HTTPException):
                 continue
-        collected.sort(key=lambda item: item[0])
-        source_messages = [text for _, text in collected]
-        if len(source_messages) < 5:
+
+        total_found = sum(len(messages) for messages in messages_by_channel.values())
+        source_messages = balanced_message_sample(messages_by_channel)
+        if len(source_messages) < 20:
             return await interaction.followup.send(
                 f"I found {len(source_messages)} readable text message(s) from {member.mention} "
-                f"across {scanned_channels} channel/thread(s). At least five are needed. "
+                f"across {scanned_channels} channel/thread(s). At least 20 are needed. "
                 "Check my View Channel, Read Message History and Message Content Intent permissions.",
                 ephemeral=True,
             )
@@ -110,8 +138,9 @@ class HouseCupCommands(commands.Cog):
         await interaction.followup.send(
             f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
             f"{report['summary']}\n\n{scores}\n\n"
-            "_This is a fun fictional sorting, not a scientific personality assessment. "
-            "Only accessible messages were considered._", ephemeral=True)
+            f"_This is a fun fictional sorting, not a scientific personality assessment. "
+            f"Analysed {len(source_messages)} of {total_found} available messages across {scanned_channels} accessible channels/threads._",
+            ephemeral=True)
 
     @app_commands.command(name="sortinfo", description="View a member's saved sorting report.")
     @app_commands.describe(member="The member whose sorting report you want to view")
@@ -130,18 +159,6 @@ class HouseCupCommands(commands.Cog):
                               description="\n".join(lines)[:4000], colour=discord.Colour.blurple())
         embed.set_footer(text="For fun only • Evidence quotes are checked against accessible messages")
         await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    @house.command(name="info", description="View a house's points and members.")
-    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
-    async def house_info(self, interaction: discord.Interaction, house: str):
-        if not interaction.guild:
-            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
-        points = self.bot.storage.get_house_points(interaction.guild.id, house)
-        members = [m.mention for m in interaction.guild.members if any(r.name == house for r in m.roles)]
-        embed = discord.Embed(title=house, description="\n".join(members[:30]) if members else "No members assigned yet.",
-                              colour=discord.Colour.blurple())
-        embed.add_field(name="House points", value=str(points), inline=False)
-        await interaction.response.send_message(embed=embed)
 
     async def _apply_points(self, guild: discord.Guild, actor: discord.Member, action: str,
                             amount: int, target_member: discord.Member | None,
