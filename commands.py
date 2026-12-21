@@ -204,17 +204,30 @@ class HouseCupCommands(commands.Cog):
                 stage = "house role assignment"
                 assignment_started = time.perf_counter()
                 house = report["house"]
-                role = discord.utils.get(interaction.guild.roles, name=house)
-                if role is None:
+                # Match house roles by their normalised names so decorative Unicode
+                # fonts and capitalisation do not affect role lookup.
+                matching_roles = [
+                    candidate for candidate in interaction.guild.roles
+                    if normalise(candidate.name) == normalise(house)
+                ]
+                if not matching_roles:
                     return await interaction.followup.send(
-                        f"I calculated **{house}**, but couldn't find a role with that exact name.", ephemeral=True)
+                        f"I calculated **{house}**, but couldn't find a matching house role.", ephemeral=True)
+                if len(matching_roles) > 1:
+                    return await interaction.followup.send(
+                        f"I calculated **{house}**, but found more than one role with that name after font normalisation. "
+                        "Please make the house role names unique.", ephemeral=True)
+                role = matching_roles[0]
                 bot_member = interaction.guild.me
                 if not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role:
                     return await interaction.followup.send(
                         "I can't assign house roles. Give me Manage Roles and move my bot role above the house roles.",
                         ephemeral=True)
                 try:
-                    remove_roles = [r for r in member.roles if r.name in HOUSES and r != role]
+                    remove_roles = [
+                        r for r in member.roles
+                        if normalise(r.name) in {normalise(h) for h in HOUSES} and r != role
+                    ]
                     if role not in member.roles:
                         await member.add_roles(role, reason="The House Cup sorting")
                     if remove_roles:
@@ -291,7 +304,10 @@ class HouseCupCommands(commands.Cog):
         lines = []
         for name in houses:
             points = self.bot.storage.get_house_points(interaction.guild.id, name)
-            count = sum(1 for member in interaction.guild.members if name in {r.name for r in member.roles})
+            count = sum(
+                1 for member in interaction.guild.members
+                if normalise(name) in {normalise(r.name) for r in member.roles}
+            )
             lines.append(f"**{name}** — {points} points • {count} member(s)")
         embed = discord.Embed(title="House information", description="\\n".join(lines),
                               colour=discord.Colour.blurple())
