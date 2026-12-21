@@ -54,8 +54,6 @@ def balanced_message_sample(messages_by_channel: dict[int, list[tuple[object, st
 
 
 class HouseCupCommands(commands.Cog):
-    house = app_commands.Group(name="house", description="House information and points")
-    user = app_commands.Group(name="user", description="Member information and leaderboards")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -176,28 +174,6 @@ class HouseCupCommands(commands.Cog):
         signed = amount if action == "add" else -amount
         self.bot.storage.record_house_points(guild.id, actor.id, target_house, signed, reason, action)
         return f"{target_house} {'gains' if action == 'add' else 'loses'} {amount} house point(s). No member's personal total changed."
-
-    @house.command(name="points", description="Add or remove points from a member or house.")
-    @app_commands.describe(action="Whether to add or remove points", amount="Number of points",
-                           member="A member (also changes their house total)", house="A house (house total only)",
-                           reason="Optional explanation for the change")
-    @app_commands.choices(action=[app_commands.Choice(name="Add", value="add"),
-                                  app_commands.Choice(name="Remove", value="remove")],
-                          house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
-    async def house_points(self, interaction: discord.Interaction, action: str,
-                           amount: app_commands.Range[int, 1, 10000],
-                           member: discord.Member | None = None, house: str | None = None,
-                           reason: str = ""):
-        if not interaction.guild or not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
-        if not can_manage_points(interaction.user):
-            return await interaction.response.send_message(
-                "You need an authorised House Cup staff role to change points. Role names are matched without case or Unicode-style differences.",
-                ephemeral=True)
-        if (member is None) == (house is None):
-            return await interaction.response.send_message("Choose exactly one target: a member or a house.", ephemeral=True)
-        result = await self._apply_points(interaction.guild, interaction.user, action, amount, member, house, reason.strip()[:300])
-        await interaction.response.send_message(result)
 
     @app_commands.command(name="houseinfo", description="View house information and current points.")
     @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
