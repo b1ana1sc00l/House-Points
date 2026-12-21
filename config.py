@@ -14,10 +14,15 @@ except ImportError:
 class Config:
     discord_token: str
     groq_api_key: str
-    guild_id: int | None
+    guild_ids: tuple[int, ...]
     database_path: str
     health_host: str
     health_port: int
+
+    @property
+    def guild_id(self) -> int | None:
+        """Backward-compatible first configured guild ID."""
+        return self.guild_ids[0] if self.guild_ids else None
 
 
 def load_config() -> Config:
@@ -28,15 +33,14 @@ def load_config() -> Config:
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is missing. Add it to your hosting environment.")
 
-    raw_guild_id = os.getenv("GUILD_ID", "").strip()
+    raw_ids = os.getenv("GUILD_IDS", os.getenv("GUILD_ID", "")).strip()
     try:
-        guild_id = int(raw_guild_id) if raw_guild_id else None
+        guild_ids = tuple(dict.fromkeys(int(part.strip()) for part in raw_ids.split(",") if part.strip()))
     except ValueError as exc:
-        raise RuntimeError("GUILD_ID must be a numeric Discord server ID.") from exc
+        raise RuntimeError("GUILD_IDS must be comma-separated numeric Discord server IDs.") from exc
 
     database_path = os.getenv("DATABASE_PATH", "data/house_cup.sqlite3").strip()
     Path(database_path).parent.mkdir(parents=True, exist_ok=True)
-
     try:
         health_port = int(os.getenv("HEALTH_PORT", "10000"))
     except ValueError as exc:
@@ -45,7 +49,7 @@ def load_config() -> Config:
     return Config(
         discord_token=token,
         groq_api_key=api_key,
-        guild_id=guild_id,
+        guild_ids=guild_ids,
         database_path=database_path,
         health_host=os.getenv("HEALTH_HOST", "0.0.0.0"),
         health_port=health_port,
