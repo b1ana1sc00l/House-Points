@@ -243,63 +243,125 @@ class HouseCupCommands(commands.Cog):
                 )
                 report["message_stats"] = {
                     "messages_checked": messages_read,
-                    "new_messages": newly_found,
-                    "saved_messages": newly_stored,
+                    "new_messages": newly_stored,
+                    "old_messages": max(0, len(source_messages) - newly_stored),
+                    "stored_messages": len(source_messages),
                     "total_messages_analysed": len(source_messages),
                     "sorting_duration": round(time.perf_counter() - sort_started, 2),
                     "channels_checked": scanned_channels,
                 }
-                report["message_stats"]["sorting_duration"] = round(time.perf_counter() - sort_started, 2)
+                from datetime import datetime
+                report["sorted_at"] = datetime.now().astimezone().strftime("%d/%m/%Y %H:%M %Z")
                 self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
                 emoji = {"Gryffindor": "🦁", "Hufflepuff": "🦡", "Ravenclaw": "🦅", "Slytherin": "🐍"}[house]
                 await interaction.followup.send(
                     f"🎩 **The Sorting Hat**\n{member.mention} has been sorted into **{house}**! {emoji}"
                 )
-        except TimeoutError:
-            logger.error(
-                "SORT TIMEOUT guild=%s member=%s elapsed_seconds=%.2f stage=%s",
+        except Exception:
+            logger.exception(
+                "SORT FAILED guild=%s member=%s elapsed_seconds=%.2f stage=%s",
                 interaction.guild.id, member.id, time.perf_counter() - sort_started, stage
             )
             await interaction.followup.send(
-                "Sorting took longer than 1 minute, so I stopped the assessment. No house was assigned. Please try again later.",
+                "The sorting process encountered an unexpected error. Please try again later.",
                 ephemeral=True,
             )
 
-    @app_commands.command(name="houseinfo", description="View a member's complete Sorting Hat analysis.")
+    @app_commands.command(name="houseinfo", description="View house members and house points.")
+    async def house_info(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
+        point_totals = dict(self.bot.storage.house_leaderboard(interaction.guild.id))
+        colours = {"Gryffindor": discord.Colour.red(), "Hufflepuff": discord.Colour.gold(),
+                   "Ravenclaw": discord.Colour.blue(), "Slytherin": discord.Colour.green()}
+        emojis = {"Gryffindor": "🦁", "Hufflepuff": "🦡", "Ravenclaw": "🦅", "Slytherin": "🐍"}
+        embeds = []
+        for house in HOUSES:
+            members = [m for m in interaction.guild.members if not m.bot and
+                       any(normalise(r.name) == normalise(house) for r in m.roles)]
+            members.sort(key=lambda item: item.display_name.casefold())
+            member_text = "\n".join(f"• {m.display_name}" for m in members) or "No members currently assigned."
+            description = (f"**Users in house:** {len(members)}\n"
+                           f"**House points:** {point_totals.get(house, 0)}\n\n"
+                           f"**Members:**\n{member_text}")
+            embeds.append(discord.Embed(title=f"{emojis[house]} {house}",
+                                        description=description[:4000], colour=colours[house]))
+        await interaction.response.send_message(embeds=embeds)
+
+    @app_commands.command(name="sortinfo", description="View a member's complete Sorting Hat analysis.")
     @app_commands.describe(member="The member whose sorting analysis you want to view")
-    async def house_info(self, interaction: discord.Interaction, member: discord.Member):
+    async def sort_info(self, interaction: discord.Interaction, member: discord.Member):
         if not interaction.guild:
             return await interaction.response.send_message("Use this in a server.", ephemeral=True)
         report = self.bot.storage.get_report(interaction.guild.id, member.id)
         if not report:
-            return await interaction.response.send_message(f"{member.mention} does not have a saved sorting report yet.", ephemeral=True)
+            return await interaction.response.send_message(
+                f"{member.mention} does not have a saved sorting report yet.", ephemeral=True)
         stats = report.get("message_stats", {})
         ranking = sorted(report["house_scores"].items(), key=lambda item: item[1], reverse=True)
-        overview = [f"**Member:** {member.mention}", f"**Assigned house:** {report['house']}", "", "🏆 **House ranking**"]
+        overview = [f"**Member:** {member.mention}", f"**Assigned house:** {report['house']}",
+                    "", "🏆 **House ranking**"]
         for index, (name, score) in enumerate(ranking, 1):
             gap = ranking[0][1] - score
-            overview.append(f"{index}. **{name} — {score}/100**" + (" · Highest score" if index == 1 else f" · {gap} points behind first"))
+            suffix = " · Highest score" if index == 1 else f" · {gap} points behind first"
+            overview.append(f"{index}. **{name} — {score}/100**{suffix}")
         overview.extend(["", "📊 **Message statistics**",
-            f"Messages checked: **{stats.get('messages_checked', 'Not recorded')}**",
-            f"New messages found: **{stats.get('new_messages', 'Not recorded')}**",
-            f"New messages saved: **{stats.get('saved_messages', 'Not recorded')}**",
-            f"Total messages analysed: **{stats.get('total_messages_analysed', 'Not recorded')}**",
-            f"Channels/threads checked: **{stats.get('channels_checked', 'Not recorded')}**",
-            f"Sorting duration: **{stats.get('sorting_duration', 'Not recorded')} seconds**"])
-        embeds = [discord.Embed(title="🎩 The Sorting Hat — Complete Analysis", description="\\n".join(overview), colour=discord.Colour.green())]
-        house_traits = {"Gryffindor": ("courage", "nerve", "determination"), "Hufflepuff": ("loyalty", "fairness", "patience"), "Ravenclaw": ("curiosity", "wit", "creativity"), "Slytherin": ("ambition", "resourcefulness", "strategic_thinking")}
-        colours = {"Gryffindor": discord.Colour.red(), "Hufflepuff": discord.Colour.gold(), "Ravenclaw": discord.Colour.blue(), "Slytherin": discord.Colour.green()}
+            f"**Total messages analysed:** {stats.get('total_messages_analysed', 'Not recorded')}",
+            f"**New messages:** {stats.get('new_messages', 'Not recorded')}",
+            f"**Old messages:** {stats.get('old_messages', 'Not recorded')}",
+            f"**Total messages stored:** {stats.get('stored_messages', 'Not recorded')}",
+            f"**Sorting duration:** {stats.get('sorting_duration', 'Not recorded')} seconds"])
+        if report.get("sorted_at"):
+            overview.append(f"**Sorted at:** {report['sorted_at']}")
+        if report.get("summary"):
+            overview.extend(["", f"**Summary:** {report['summary']}"])
+        await interaction.response.send_message(embed=discord.Embed(
+            title="🎩 The Sorting Hat — Complete Analysis",
+            description="\n".join(overview)[:4000], colour=discord.Colour.green()))
+
+        house_traits = {
+            "Gryffindor": ("courage", "nerve", "determination"),
+            "Hufflepuff": ("loyalty", "fairness", "patience"),
+            "Ravenclaw": ("curiosity", "wit", "creativity"),
+            "Slytherin": ("ambition", "resourcefulness", "strategic_thinking"),
+        }
+        trait_meanings = {
+            "courage": "Bravery, facing challenges, and standing up for what is right.",
+            "nerve": "Confidence, boldness, and willingness to take risks or speak up.",
+            "determination": "Persistence, resolve, and continuing towards a goal.",
+            "loyalty": "Faithfulness, dependability, and standing by others.",
+            "fairness": "Honesty, justice, equal treatment, and consideration of others.",
+            "patience": "Calmness, tolerance, and the ability to wait or persevere.",
+            "curiosity": "Interest in learning, exploring ideas, asking questions, or understanding how things work.",
+            "wit": "Quick thinking, cleverness, humour, and sharp understanding.",
+            "creativity": "Original thinking, imagination, inventiveness, or finding unusual approaches.",
+            "ambition": "Drive, aspiration, and determination to achieve something.",
+            "resourcefulness": "Finding practical solutions and making effective use of available resources.",
+            "strategic_thinking": "Planning ahead, recognising patterns, and choosing thoughtful approaches.",
+        }
+        colours = {"Gryffindor": discord.Colour.red(), "Hufflepuff": discord.Colour.gold(),
+                   "Ravenclaw": discord.Colour.blue(), "Slytherin": discord.Colour.green()}
+        emojis = {"Gryffindor": "🦁", "Hufflepuff": "🦡", "Ravenclaw": "🦅", "Slytherin": "🐍"}
         for house, traits in house_traits.items():
-            parts = [f"**House score:** {report['house_scores'][house]}/100"]
+            parts = [f"**House score:** {report['house_scores'][house]}/100",
+                     "Each trait below includes its score, explanation, trait meaning when available, and evidence excerpts.", ""]
             for trait in traits:
                 detail = report["traits"][trait]
-                parts.append(f"**{trait.replace('_', ' ').title()} — {detail['score']}/100**")
-                parts.append(f"**Explanation:** {detail.get('explanation') or 'No explanation available.'}")
-                if detail.get("evidence"):
-                    parts.append(f"**Evidence:**\\n> {detail['evidence']}")
+                parts.extend([f"**{trait.replace('_', ' ').title()} — {detail['score']:.1f}/100**",
+                              f"**Score:** {detail['score']:.1f}/100", "",
+                              f"**Explanation:** {detail.get('explanation') or 'No explanation available.'}", "",
+                              f"**Trait meaning:** {trait_meanings[trait]}", "",
+                              "**Evidence from messages:**"])
+                evidence = detail.get("evidence")
+                evidence_items = evidence if isinstance(evidence, list) else ([evidence] if evidence else [])
+                if evidence_items:
+                    parts.extend(f"{number}. {excerpt}" for number, excerpt in enumerate(evidence_items, 1))
+                else:
+                    parts.append("No suitable message excerpt was available.")
                 parts.append("")
-            embeds.append(discord.Embed(title=f"{house} — Trait Analysis", description="\\n".join(parts)[:4000], colour=colours[house]))
-        await interaction.response.send_message(embeds=embeds)
+            await interaction.followup.send(embed=discord.Embed(
+                title=f"{emojis[house]} {house} — Trait Analysis",
+                description="\n".join(parts)[:4000], colour=colours[house]))
 
     async def _apply_points(self, guild: discord.Guild, actor: discord.Member, action: str,
                             amount: int, target_member: discord.Member | None,
