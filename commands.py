@@ -69,13 +69,12 @@ class HouseCupCommands(commands.Cog):
         member = member or interaction.user
         if member.bot:
             return await interaction.response.send_message("I can't sort bot accounts.", ephemeral=True)
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.response.defer(thinking=True)
 
         logger = logging.getLogger(__name__)
         sort_started = time.perf_counter()
         stage = "starting"
         try:
-            async with asyncio.timeout(60):
                 messages_by_channel: dict[int, list[tuple[object, str]]] = {}
                 stage = "channel and thread discovery"
                 discovery_started = time.perf_counter()
@@ -242,13 +241,20 @@ class HouseCupCommands(commands.Cog):
                     interaction.guild.id, member.id, time.perf_counter() - assignment_started,
                     time.perf_counter() - sort_started
                 )
+                report["message_stats"] = {
+                    "messages_checked": messages_read,
+                    "new_messages": newly_found,
+                    "saved_messages": newly_stored,
+                    "total_messages_analysed": len(source_messages),
+                    "sorting_duration": round(time.perf_counter() - sort_started, 2),
+                    "channels_checked": scanned_channels,
+                }
+                report["message_stats"]["sorting_duration"] = round(time.perf_counter() - sort_started, 2)
+                self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
+                emoji = {"Gryffindor": "🦁", "Hufflepuff": "🦡", "Ravenclaw": "🦅", "Slytherin": "🐍"}[house]
                 await interaction.followup.send(
-                    f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
-                    f"{report['summary']}\n\n{scores}\n\n"
-                    f"_This is a fun fictional sorting, not a scientific personality assessment. "
-                    f"Analysed {len(source_messages)} stored messages, including {newly_stored} newly collected this run, "
-                    f"across {scanned_channels} accessible channels/threads._",
-                    ephemeral=True)
+                    f"🎩 **The Sorting Hat**\n{member.mention} has been sorted into **{house}**! {emoji}"
+                )
         except TimeoutError:
             logger.error(
                 "SORT TIMEOUT guild=%s member=%s elapsed_seconds=%.2f stage=%s",
