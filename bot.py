@@ -29,11 +29,12 @@ class HouseCupBot(commands.Bot):
 
     async def setup_hook(self):
         await self.load_extension("commands")
-        if self.config.guild_id:
-            guild = discord.Object(id=self.config.guild_id)
-            self.tree.copy_global_to(guild=guild)
-            await self.tree.sync(guild=guild)
-            log.info("Slash commands synced to guild %s", self.config.guild_id)
+        if self.config.guild_ids:
+            for guild_id in self.config.guild_ids:
+                guild = discord.Object(id=guild_id)
+                self.tree.copy_global_to(guild=guild)
+                await self.tree.sync(guild=guild)
+                log.info("Slash commands synced to guild %s", guild_id)
         else:
             await self.tree.sync()
             log.info("Global slash commands synced")
