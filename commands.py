@@ -304,7 +304,7 @@ class HouseCupCommands(commands.Cog):
         for index, (name, score) in enumerate(ranking, 1):
             gap = ranking[0][1] - score
             suffix = " · Highest score" if index == 1 else f" · {gap} points behind first"
-            overview.append(f"{index}. **{name} — {score}/100**{suffix}")
+            overview.append(f"{index}. **{name} — {score:.1f}/100**{suffix}")
         overview.extend(["", "📊 **Message statistics**",
             f"**Total messages analysed:** {stats.get('total_messages_analysed', 'Not recorded')}",
             f"**New messages:** {stats.get('new_messages', 'Not recorded')}",
@@ -343,7 +343,7 @@ class HouseCupCommands(commands.Cog):
                    "Ravenclaw": discord.Colour.blue(), "Slytherin": discord.Colour.green()}
         emojis = {"Gryffindor": "🦁", "Hufflepuff": "🦡", "Ravenclaw": "🦅", "Slytherin": "🐍"}
         for house, traits in house_traits.items():
-            parts = [f"**House score:** {report['house_scores'][house]}/100",
+            parts = [f"**House score:** {report['house_scores'][house]:.1f}/100",
                      "Each trait below includes its score, explanation, trait meaning when available, and evidence excerpts.", ""]
             for trait in traits:
                 detail = report["traits"][trait]
@@ -355,7 +355,7 @@ class HouseCupCommands(commands.Cog):
                 evidence = detail.get("evidence")
                 evidence_items = evidence if isinstance(evidence, list) else ([evidence] if evidence else [])
                 if evidence_items:
-                    parts.extend(f"{number}. {excerpt}" for number, excerpt in enumerate(evidence_items, 1))
+                    parts.extend(f"> {number}. {excerpt}" for number, excerpt in enumerate(evidence_items, 1))
                 else:
                     parts.append("No suitable message excerpt was available.")
                 parts.append("")
