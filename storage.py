@@ -71,6 +71,12 @@ class Storage:
                     entry_type TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS processed_point_messages (
+                    guild_id INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (guild_id, message_id)
+                );
             """)
 
     def get_member(self, guild_id: int, user_id: int) -> dict[str, Any]:
@@ -194,3 +200,13 @@ class Storage:
                 ORDER BY member_points DESC LIMIT ?
             """, (guild_id, limit)).fetchall()
             return [dict(row) for row in rows]
+
+    
+    def claim_point_message(self, guild_id: int, message_id: int) -> bool:
+        """Atomically claim a Discord message so it cannot award points twice."""
+        with self._lock, self._db() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO processed_point_messages (guild_id, message_id) VALUES (?, ?)",
+                (guild_id, message_id),
+            )
+            return cursor.rowcount == 1
