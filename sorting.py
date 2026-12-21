@@ -6,6 +6,7 @@ Long histories are assessed in batches so all collected messages can contribute.
 """
 import asyncio
 import json
+import logging
 from groq import Groq
 
 HOUSES = {
@@ -135,6 +136,9 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         except SortingError:
             raise
         except Exception as exc:
+            logging.getLogger(__name__).exception(
+                "Sorting assessment failed while calling or processing Groq model %s", MODEL
+            )
             raise SortingError(
                 "The sorting service couldn't complete the assessment. "
                 "Please try again later."
