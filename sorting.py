@@ -16,7 +16,10 @@ HOUSES = {
     "Slytherin": ("ambition", "resourcefulness", "strategic_thinking"),
 }
 MODEL = "openai/gpt-oss-20b"
-BATCH_SIZE = 40
+# Groq's per-minute token allowance can be much lower than the model's
+# context window. Pack batches by estimated prompt tokens, not message count.
+MAX_ESTIMATED_INPUT_TOKENS = 4500
+CHARS_PER_ESTIMATED_TOKEN = 3.5
 
 
 class SortingError(Exception):
@@ -59,6 +62,21 @@ def _clean_report(raw: dict, source_messages: list[str]) -> dict:
         "model": MODEL,
         "disclaimer": "A fun fictional sorting, not a scientific personality assessment.",
     }
+
+
+def _make_batches(username: str, messages: list[str]):
+    """Pack the largest safe batches using a conservative character/token estimate."""
+    batch = []
+    for message in messages:
+        candidate = batch + [message]
+        estimated_tokens = len(_make_prompt(username, candidate)) / CHARS_PER_ESTIMATED_TOKEN
+        if batch and estimated_tokens > MAX_ESTIMATED_INPUT_TOKENS:
+            yield batch
+            batch = [message]
+        else:
+            batch = candidate
+    if batch:
+        yield batch
 
 
 def _make_prompt(username: str, messages: list[str]) -> str:
@@ -123,7 +141,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
             model=MODEL,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.35,
-            max_completion_tokens=2048,
+            max_completion_tokens=1024,
             reasoning_effort="low",
             reasoning_format="hidden",
             response_format={
@@ -172,8 +190,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         )
 
     reports = []
-    for start in range(0, len(messages), BATCH_SIZE):
-        batch = messages[start:start + BATCH_SIZE]
+    for batch in _make_batches(username, messages):
         try:
             completion = await asyncio.to_thread(request, _make_prompt(username, batch))
             raw = json.loads(completion.choices[0].message.content)
