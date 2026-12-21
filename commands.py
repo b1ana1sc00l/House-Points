@@ -365,6 +365,8 @@ class HouseCupCommands(commands.Cog):
     async def _apply_points(self, guild: discord.Guild, actor: discord.Member, action: str,
                             amount: int, target_member: discord.Member | None,
                             target_house: str | None, reason: str = ""):
+        reason = reason.strip()[:300]
+        reason_text = f"\n**Reason:** {reason}" if reason else ""
         if target_member is not None:
             member_house = house_for(target_member)
             if member_house is None:
@@ -374,10 +376,11 @@ class HouseCupCommands(commands.Cog):
                                                   member_house, signed, reason, action)
             return (f"{amount} point(s) {'awarded to' if action == 'add' else 'deducted from'} "
                     f"{target_member.mention}. {member_house} also {'gains' if action == 'add' else 'loses'} "
-                    f"{amount} house point(s).")
+                    f"{amount} house point(s).{reason_text}")
         signed = amount if action == "add" else -amount
         self.bot.storage.record_house_points(guild.id, actor.id, target_house, signed, reason, action)
-        return f"{target_house} {'gains' if action == 'add' else 'loses'} {amount} house point(s). No member's personal total changed."
+        return (f"{target_house} {'gains' if action == 'add' else 'loses'} {amount} house point(s). "
+                f"No member's personal total changed.{reason_text}")
 
     async def _legacy_points_command(self, interaction: discord.Interaction, action: str,
                                      amount: int, member: discord.Member | None,
@@ -426,8 +429,15 @@ class HouseCupCommands(commands.Cog):
         embeds = []
         if view in ("house", "both"):
             rows = self.bot.storage.house_leaderboard(interaction.guild.id)
-            lines = [f"**{i}. {name}** — {points} points" for i, (name, points) in enumerate(rows, 1)]
-            embeds.append(discord.Embed(title="House leaderboard", description="\\n".join(lines),
+            house_emojis = {"Gryffindor": "🦁", "Hufflepuff": "🦡",
+                            "Ravenclaw": "🦅", "Slytherin": "🐍"}
+            rank_emojis = ("🥇", "🥈", "🥉", "🏅")
+            lines = [
+                f"{rank_emojis[i - 1]} **{name}** — **{points}** point{'s' if abs(points) != 1 else ''} "
+                f"{house_emojis.get(name, '')}"
+                for i, (name, points) in enumerate(rows, 1)
+            ]
+            embeds.append(discord.Embed(title="🏆 House leaderboard", description="\n".join(lines),
                                         colour=discord.Colour.blurple()))
         if view in ("user", "both"):
             rows = self.bot.storage.user_leaderboard(interaction.guild.id)
@@ -436,8 +446,8 @@ class HouseCupCommands(commands.Cog):
                 member = interaction.guild.get_member(row["user_id"])
                 name = member.display_name if member else f"Former member ({row['user_id']})"
                 lines.append(f"**{i}. {name}** ({row['house'] or 'Unsorted'}) — {row['member_points']} points")
-            embeds.append(discord.Embed(title="User leaderboard",
-                                        description="\\n".join(lines) if lines else "No member points have been recorded yet.",
+            embeds.append(discord.Embed(title="🏅 User leaderboard",
+                                        description="\n".join(lines) if lines else "No member points have been recorded yet.",
                                         colour=discord.Colour.blurple()))
         await interaction.response.send_message(embeds=embeds)
 
