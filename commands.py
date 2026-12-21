@@ -1,4 +1,5 @@
 """Discord commands and natural-language point management for The House Cup."""
+import asyncio
 import unicodedata
 import discord
 from discord import app_commands
@@ -68,77 +69,84 @@ class HouseCupCommands(commands.Cog):
             return await interaction.response.send_message("I can't sort bot accounts.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        messages_by_channel: dict[int, list[tuple[object, str]]] = {}
-        channels = {c.id: c for c in interaction.guild.text_channels}
-        channels.update({t.id: t for t in interaction.guild.threads})
-        parents = list(interaction.guild.text_channels) + list(getattr(interaction.guild, "forum_channels", []))
-        for parent in parents:
-            archived = getattr(parent, "archived_threads", None)
-            if archived is None:
-                continue
-            for private in (False, True):
+        try:
+            async with asyncio.timeout(60):
+            messages_by_channel: dict[int, list[tuple[object, str]]] = {}
+            channels = {c.id: c for c in interaction.guild.text_channels}
+            channels.update({t.id: t for t in interaction.guild.threads})
+            parents = list(interaction.guild.text_channels) + list(getattr(interaction.guild, "forum_channels", []))
+            for parent in parents:
+                archived = getattr(parent, "archived_threads", None)
+                if archived is None:
+                    continue
+                for private in (False, True):
+                    try:
+                        async for thread in archived(limit=None, private=private):
+                            channels[thread.id] = thread
+                    except (discord.Forbidden, discord.HTTPException, TypeError):
+                        continue
+
+            scanned_channels = 0
+            for channel in channels.values():
+                permissions = channel.permissions_for(interaction.guild.me)
+                if not (permissions.view_channel and permissions.read_message_history):
+                    continue
+                scanned_channels += 1
                 try:
-                    async for thread in archived(limit=None, private=private):
-                        channels[thread.id] = thread
-                except (discord.Forbidden, discord.HTTPException, TypeError):
+                    async for message in channel.history(limit=None, oldest_first=True):
+                        if message.author.id == member.id and message.content.strip():
+                            messages_by_channel.setdefault(channel.id, []).append(
+                                (message.created_at, message.content.strip())
+                            )
+                except (discord.Forbidden, discord.HTTPException):
                     continue
 
-        scanned_channels = 0
-        for channel in channels.values():
-            permissions = channel.permissions_for(interaction.guild.me)
-            if not (permissions.view_channel and permissions.read_message_history):
-                continue
-            scanned_channels += 1
+            total_found = sum(len(messages) for messages in messages_by_channel.values())
+            source_messages = balanced_message_sample(messages_by_channel)
+            if len(source_messages) < 20:
+                return await interaction.followup.send(
+                    f"I found {len(source_messages)} readable text message(s) from {member.mention} "
+                    f"across {scanned_channels} channel/thread(s). At least 20 are needed. "
+                    "Check my View Channel, Read Message History and Message Content Intent permissions.",
+                    ephemeral=True,
+                )
             try:
-                async for message in channel.history(limit=None, oldest_first=True):
-                    if message.author.id == member.id and message.content.strip():
-                        messages_by_channel.setdefault(channel.id, []).append(
-                            (message.created_at, message.content.strip())
-                        )
-            except (discord.Forbidden, discord.HTTPException):
-                continue
+                report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
+            except SortingError as exc:
+                return await interaction.followup.send(str(exc), ephemeral=True)
 
-        total_found = sum(len(messages) for messages in messages_by_channel.values())
-        source_messages = balanced_message_sample(messages_by_channel)
-        if len(source_messages) < 20:
-            return await interaction.followup.send(
-                f"I found {len(source_messages)} readable text message(s) from {member.mention} "
-                f"across {scanned_channels} channel/thread(s). At least 20 are needed. "
-                "Check my View Channel, Read Message History and Message Content Intent permissions.",
+            house = report["house"]
+            role = discord.utils.get(interaction.guild.roles, name=house)
+            if role is None:
+                return await interaction.followup.send(
+                    f"I calculated **{house}**, but couldn't find a role with that exact name.", ephemeral=True)
+            bot_member = interaction.guild.me
+            if not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role:
+                return await interaction.followup.send(
+                    "I can't assign house roles. Give me Manage Roles and move my bot role above the house roles.",
+                    ephemeral=True)
+            try:
+                remove_roles = [r for r in member.roles if r.name in HOUSES and r != role]
+                if role not in member.roles:
+                    await member.add_roles(role, reason="The House Cup sorting")
+                if remove_roles:
+                    await member.remove_roles(*remove_roles, reason="The House Cup sorting")
+                self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
+            except (discord.Forbidden, discord.HTTPException):
+                return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
+
+            scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
+            await interaction.followup.send(
+                f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
+                f"{report['summary']}\n\n{scores}\n\n"
+                f"_This is a fun fictional sorting, not a scientific personality assessment. "
+                f"Analysed {len(source_messages)} of {total_found} available messages across {scanned_channels} accessible channels/threads._",
+                ephemeral=True)
+        except TimeoutError:
+            await interaction.followup.send(
+                "Sorting took longer than 1 minute, so I stopped the assessment. No house was assigned. Please try again later.",
                 ephemeral=True,
             )
-        try:
-            report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
-        except SortingError as exc:
-            return await interaction.followup.send(str(exc), ephemeral=True)
-
-        house = report["house"]
-        role = discord.utils.get(interaction.guild.roles, name=house)
-        if role is None:
-            return await interaction.followup.send(
-                f"I calculated **{house}**, but couldn't find a role with that exact name.", ephemeral=True)
-        bot_member = interaction.guild.me
-        if not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role:
-            return await interaction.followup.send(
-                "I can't assign house roles. Give me Manage Roles and move my bot role above the house roles.",
-                ephemeral=True)
-        try:
-            remove_roles = [r for r in member.roles if r.name in HOUSES and r != role]
-            if role not in member.roles:
-                await member.add_roles(role, reason="The House Cup sorting")
-            if remove_roles:
-                await member.remove_roles(*remove_roles, reason="The House Cup sorting")
-            self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
-        except (discord.Forbidden, discord.HTTPException):
-            return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
-
-        scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
-        await interaction.followup.send(
-            f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
-            f"{report['summary']}\n\n{scores}\n\n"
-            f"_This is a fun fictional sorting, not a scientific personality assessment. "
-            f"Analysed {len(source_messages)} of {total_found} available messages across {scanned_channels} accessible channels/threads._",
-            ephemeral=True)
 
     @app_commands.command(name="sortinfo", description="View a member's saved sorting report.")
     @app_commands.describe(member="The member whose sorting report you want to view")
