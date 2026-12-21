@@ -23,7 +23,10 @@ def normalise(value: str) -> str:
 
 
 def house_for(member: discord.Member) -> str | None:
-    found = [role.name for role in member.roles if normalise(role.name) in {normalise(h) for h in HOUSES}]
+    # Return the canonical house name, not the role's possibly decorative
+    # Discord name. Storage only accepts the four canonical house names.
+    found = [house for house in HOUSES
+             if any(normalise(role.name) == normalise(house) for role in member.roles)]
     return found[0] if len(found) == 1 else None
 
 
