@@ -77,6 +77,18 @@ class Storage:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (guild_id, message_id)
                 );
+                CREATE TABLE IF NOT EXISTS sorting_messages (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    message_created_at TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    stored_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (guild_id, user_id, message_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sorting_messages_user_time
+                ON sorting_messages (guild_id, user_id, message_created_at);
             """)
 
     def get_member(self, guild_id: int, user_id: int) -> dict[str, Any]:
@@ -202,6 +214,37 @@ class Storage:
             return [dict(row) for row in rows]
 
     
+    def store_sorting_messages(self, guild_id: int, user_id: int,
+                               messages: list[tuple[int, int, str, str]]) -> int:
+        """Store new messages for a member, ignoring messages already collected."""
+        if not messages:
+            return 0
+        with self._lock, self._db() as db:
+            before = db.total_changes
+            db.executemany(
+                """
+                INSERT OR IGNORE INTO sorting_messages
+                (guild_id, user_id, message_id, channel_id, message_created_at, content)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [(guild_id, user_id, message_id, channel_id, created_at, content)
+                 for message_id, channel_id, created_at, content in messages],
+            )
+            return db.total_changes - before
+
+    def get_sorting_messages(self, guild_id: int, user_id: int) -> list[str]:
+        """Return all distinct stored messages for a member in chronological order."""
+        with self._lock, self._db() as db:
+            rows = db.execute(
+                """
+                SELECT content FROM sorting_messages
+                WHERE guild_id=? AND user_id=?
+                ORDER BY message_created_at ASC, message_id ASC
+                """,
+                (guild_id, user_id),
+            ).fetchall()
+            return [row["content"] for row in rows]
+
     def claim_point_message(self, guild_id: int, message_id: int) -> bool:
         """Atomically claim a Discord message so it cannot award points twice."""
         with self._lock, self._db() as db:
