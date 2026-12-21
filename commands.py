@@ -29,14 +29,13 @@ def can_manage_points(member: discord.Member) -> bool:
 
 
 class HouseCupCommands(commands.Cog):
-    sort = app_commands.Group(name="sort", description="Sort members and view sorting reports")
     house = app_commands.Group(name="house", description="House information and points")
     user = app_commands.Group(name="user", description="Member information and leaderboards")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @sort.command(name="run", description="Sort yourself or another server member.")
+    @app_commands.command(name="sort", description="Sort yourself or another server member.")
     @app_commands.describe(member="The member to sort (defaults to you)")
     async def sort_run(self, interaction: discord.Interaction, member: discord.Member | None = None):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
@@ -114,7 +113,7 @@ class HouseCupCommands(commands.Cog):
             "_This is a fun fictional sorting, not a scientific personality assessment. "
             "Only accessible messages were considered._", ephemeral=True)
 
-    @sort.command(name="info", description="View a member's saved sorting report.")
+    @app_commands.command(name="sortinfo", description="View a member's saved sorting report.")
     @app_commands.describe(member="The member whose sorting report you want to view")
     async def sort_info(self, interaction: discord.Interaction, member: discord.Member):
         if not interaction.guild:
