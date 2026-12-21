@@ -99,19 +99,30 @@ class HouseCupCommands(commands.Cog):
                 )
                 stage = "Discord message-history scan"
                 scan_started = time.perf_counter()
+                eligible_channels = []
+                for channel in channels.values():
+                    permissions = channel.permissions_for(interaction.guild.me)
+                    if permissions.view_channel and permissions.read_message_history:
+                        eligible_channels.append(channel)
+
                 scanned_channels = 0
                 messages_read = 0
                 matched_messages = 0
                 slow_channels = []
-                for channel in channels.values():
-                    permissions = channel.permissions_for(interaction.guild.me)
-                    if not (permissions.view_channel and permissions.read_message_history):
-                        continue
+                # Discord's channel-history endpoint cannot filter by author.
+                # Fetch a bounded, evenly distributed slice, then retain only the
+                # specified member's messages for sorting.
+                channel_count = len(eligible_channels)
+                base_quota, extra_quota = divmod(SORT_MESSAGE_LIMIT, channel_count) if channel_count else (0, 0)
+                for index, channel in enumerate(eligible_channels):
+                    channel_quota = base_quota + (1 if index < extra_quota else 0)
+                    if channel_quota <= 0:
+                        break
                     scanned_channels += 1
                     channel_started = time.perf_counter()
                     channel_read = 0
                     try:
-                        async for message in channel.history(limit=None, oldest_first=True):
+                        async for message in channel.history(limit=channel_quota, oldest_first=False):
                             messages_read += 1
                             channel_read += 1
                             if message.author.id == member.id and message.content.strip():
@@ -133,9 +144,9 @@ class HouseCupCommands(commands.Cog):
                 scan_seconds = time.perf_counter() - scan_started
                 logger.info(
                     "SORT TIMING guild=%s member=%s stage=history_scan seconds=%.2f "
-                    "accessible_channels=%s messages_read=%s target_messages=%s",
+                    "accessible_channels=%s messages_read=%s global_limit=%s target_messages=%s",
                     interaction.guild.id, member.id, scan_seconds, scanned_channels,
-                    messages_read, matched_messages
+                    messages_read, SORT_MESSAGE_LIMIT, matched_messages
                 )
                 for seconds, channel_name, count in sorted(slow_channels, reverse=True)[:5]:
                     logger.info(
