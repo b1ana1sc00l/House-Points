@@ -199,29 +199,34 @@ class HouseCupCommands(commands.Cog):
         result = await self._apply_points(interaction.guild, interaction.user, action, amount, member, house, reason.strip()[:300])
         await interaction.response.send_message(result)
 
-    @house.command(name="leaderboard", description="View the house points leaderboard.")
-    async def house_leaderboard(self, interaction: discord.Interaction):
+    @app_commands.command(name="leaderboard", description="View the house, user, or combined points leaderboard.")
+    @app_commands.choices(view=[
+        app_commands.Choice(name="House", value="house"),
+        app_commands.Choice(name="User", value="user"),
+        app_commands.Choice(name="Both", value="both"),
+    ])
+    @app_commands.describe(view="Choose which leaderboard to show (defaults to House)")
+    async def leaderboard(self, interaction: discord.Interaction, view: str | None = None):
         if not interaction.guild:
             return await interaction.response.send_message("Use this in a server.")
-        rows = self.bot.storage.house_leaderboard(interaction.guild.id)
-        lines = [f"**{i}. {name}** — {points} points" for i, (name, points) in enumerate(rows, 1)]
-        await interaction.response.send_message(embed=discord.Embed(title="House leaderboard",
-                                    description="\n".join(lines), colour=discord.Colour.blurple()))
-
-    @user.command(name="leaderboard", description="View the member points leaderboard.")
-    async def user_leaderboard(self, interaction: discord.Interaction):
-        if not interaction.guild:
-            return await interaction.response.send_message("Use this in a server.")
-        rows = self.bot.storage.user_leaderboard(interaction.guild.id)
-        lines = []
-        for i, row in enumerate(rows, 1):
-            member = interaction.guild.get_member(row["user_id"])
-            name = member.display_name if member else f"Former member ({row['user_id']})"
-            lines.append(f"**{i}. {name}** ({row['house'] or 'Unsorted'}) — {row['member_points']} points")
-        embed = discord.Embed(title="Member leaderboard",
-                              description="\n".join(lines) if lines else "No member points have been recorded yet.",
-                              colour=discord.Colour.blurple())
-        await interaction.response.send_message(embed=embed)
+        view = view or "house"
+        embeds = []
+        if view in ("house", "both"):
+            rows = self.bot.storage.house_leaderboard(interaction.guild.id)
+            lines = [f"**{i}. {name}** — {points} points" for i, (name, points) in enumerate(rows, 1)]
+            embeds.append(discord.Embed(title="House leaderboard", description="\\n".join(lines),
+                                        colour=discord.Colour.blurple()))
+        if view in ("user", "both"):
+            rows = self.bot.storage.user_leaderboard(interaction.guild.id)
+            lines = []
+            for i, row in enumerate(rows, 1):
+                member = interaction.guild.get_member(row["user_id"])
+                name = member.display_name if member else f"Former member ({row['user_id']})"
+                lines.append(f"**{i}. {name}** ({row['house'] or 'Unsorted'}) — {row['member_points']} points")
+            embeds.append(discord.Embed(title="User leaderboard",
+                                        description="\\n".join(lines) if lines else "No member points have been recorded yet.",
+                                        colour=discord.Colour.blurple()))
+        await interaction.response.send_message(embeds=embeds)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
