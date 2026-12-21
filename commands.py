@@ -199,6 +199,55 @@ class HouseCupCommands(commands.Cog):
         result = await self._apply_points(interaction.guild, interaction.user, action, amount, member, house, reason.strip()[:300])
         await interaction.response.send_message(result)
 
+    @app_commands.command(name="houseinfo", description="View house information and current points.")
+    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
+    @app_commands.describe(house="Optional house to view; leave blank to show all houses")
+    async def house_info_legacy(self, interaction: discord.Interaction, house: str | None = None):
+        if not interaction.guild:
+            return await interaction.response.send_message("Use this in a server.")
+        houses = [house] if house else list(HOUSES)
+        lines = []
+        for name in houses:
+            points = self.bot.storage.get_house_points(interaction.guild.id, name)
+            count = sum(1 for member in interaction.guild.members if name in {r.name for r in member.roles})
+            lines.append(f"**{name}** — {points} points • {count} member(s)")
+        embed = discord.Embed(title="House information", description="\\n".join(lines),
+                              colour=discord.Colour.blurple())
+        await interaction.response.send_message(embed=embed)
+
+    async def _legacy_points_command(self, interaction: discord.Interaction, action: str,
+                                     amount: int, member: discord.Member | None,
+                                     house: str | None, reason: str):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
+        if not can_manage_points(interaction.user):
+            return await interaction.response.send_message("You need an authorised House Cup staff role to change points.", ephemeral=True)
+        if (member is None) == (house is None):
+            return await interaction.response.send_message("Choose exactly one target: a member or a house.", ephemeral=True)
+        result = await self._apply_points(interaction.guild, interaction.user, action, amount,
+                                          member, house, reason.strip()[:300])
+        await interaction.response.send_message(result)
+
+    @app_commands.command(name="addpoints", description="Award points to a member or house.")
+    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
+    @app_commands.describe(amount="Number of points to award", member="Member to award (also adds to their house)",
+                           house="House to award", reason="Optional explanation")
+    async def add_points_legacy(self, interaction: discord.Interaction,
+                                amount: app_commands.Range[int, 1, 10000],
+                                member: discord.Member | None = None,
+                                house: str | None = None, reason: str = ""):
+        await self._legacy_points_command(interaction, "add", amount, member, house, reason)
+
+    @app_commands.command(name="removepoints", description="Deduct points from a member or house.")
+    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
+    @app_commands.describe(amount="Number of points to deduct", member="Member to deduct from (also subtracts from their house)",
+                           house="House to deduct from", reason="Optional explanation")
+    async def remove_points_legacy(self, interaction: discord.Interaction,
+                                   amount: app_commands.Range[int, 1, 10000],
+                                   member: discord.Member | None = None,
+                                   house: str | None = None, reason: str = ""):
+        await self._legacy_points_command(interaction, "remove", amount, member, house, reason)
+
     @app_commands.command(name="leaderboard", description="View the house, user, or combined points leaderboard.")
     @app_commands.choices(view=[
         app_commands.Choice(name="House", value="house"),
