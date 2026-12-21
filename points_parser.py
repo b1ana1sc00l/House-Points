@@ -5,7 +5,7 @@ import re
 from groq import Groq
 
 MODEL = "openai/gpt-oss-20b"
-CANDIDATE = re.compile(r"\\b(points?|award|awarded|give|deduct|remove|subtract|take|deserves?|gets)\\b|[+-]\\s*\\d+", re.I)
+CANDIDATE = re.compile(r"\b(points?|award|awarded|give|deduct|remove|subtract|take|deserves?|gets)\b|[+-]\s*\d+", re.I)
 
 
 async def interpret_point_message(api_key: str, content: str, members: list[dict], mentions: list[int]):
