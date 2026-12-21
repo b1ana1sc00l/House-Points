@@ -1,94 +1,89 @@
-"""Discord slash commands for The House Cup."""
+"""Discord commands and natural-language point management for The House Cup."""
+import unicodedata
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from sorting import sort_messages, SortingError
 from storage import HOUSES
+from points_parser import interpret_point_message
 
-HOUSE_ROLES = set(HOUSES)
 POINTS_ROLES = {
-    "𝑪𝒐𝒖𝒏𝒄𝒊𝒍𝒍𝒐𝒓",
-    "𝑲𝒆𝒆𝒑𝒆𝒓",
-    "𝑴𝒊𝒏𝒊𝒔𝒕𝒆𝒓 𝑭𝒐𝒓 𝑴𝒂𝒈𝒊𝒄",
-    "𝑬𝒍𝒅𝒆𝒓",
-    "𝑾𝒖𝒏𝒅𝒆𝒓𝒔𝒎𝒊𝒕𝒉",
-    "𝑫𝒆𝒑𝒖𝒕𝒚 𝑯𝒆𝒂𝒅𝒎𝒊𝒔𝒕𝒓𝒆𝒔𝒔",
+    "Councillor", "Keeper", "Minister For Magic", "Elder",
+    "Wundersmith", "Deputy Headmistress",
 }
 
 
+def normalise(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
 def house_for(member: discord.Member) -> str | None:
-    found = [role.name for role in member.roles if role.name in HOUSE_ROLES]
+    found = [role.name for role in member.roles if normalise(role.name) in {normalise(h) for h in HOUSES}]
     return found[0] if len(found) == 1 else None
 
 
 def can_manage_points(member: discord.Member) -> bool:
-    return member.guild.owner_id == member.id or any(
-        role.name in POINTS_ROLES for role in member.roles
-    )
+    allowed = {normalise(name) for name in POINTS_ROLES}
+    return member.guild.owner_id == member.id or any(normalise(role.name) in allowed for role in member.roles)
 
 
 class HouseCupCommands(commands.Cog):
-    house = app_commands.Group(name="house", description="House-related commands")
-    user = app_commands.Group(name="user", description="Member-related commands")
+    sort = app_commands.Group(name="sort", description="Sort members and view sorting reports")
+    house = app_commands.Group(name="house", description="House information and points")
+    user = app_commands.Group(name="user", description="Member information and leaderboards")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="sort", description="Discover which Hogwarts house suits you.")
-    @app_commands.describe(member="The server member to sort (defaults to you)")
-    async def sort_member(
-        self, interaction: discord.Interaction, member: discord.Member | None = None
-    ):
+    @sort.command(name="run", description="Sort yourself or another server member.")
+    @app_commands.describe(member="The member to sort (defaults to you)")
+    async def sort_run(self, interaction: discord.Interaction, member: discord.Member | None = None):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message(
-                "Sorting is only available inside a server.", ephemeral=True
-            )
+            return await interaction.response.send_message("Sorting is only available inside a server.", ephemeral=True)
         member = member or interaction.user
         if member.bot:
-            return await interaction.response.send_message(
-                "I can't sort bot accounts.", ephemeral=True
-            )
+            return await interaction.response.send_message("I can't sort bot accounts.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
 
         collected = []
-        # Include regular text channels, active threads, and archived threads
-        # the bot is permitted to access.
-        channels_to_scan = {channel.id: channel for channel in interaction.guild.text_channels}
-        channels_to_scan.update({thread.id: thread for thread in interaction.guild.threads})
-
-        archive_parents = list(interaction.guild.text_channels)
-        archive_parents.extend(getattr(interaction.guild, "forum_channels", []))
-        for parent in archive_parents:
-            archived_threads = getattr(parent, "archived_threads", None)
-            if archived_threads is None:
+        channels = {c.id: c for c in interaction.guild.text_channels}
+        channels.update({t.id: t for t in interaction.guild.threads})
+        parents = list(interaction.guild.text_channels) + list(getattr(interaction.guild, "forum_channels", []))
+        for parent in parents:
+            archived = getattr(parent, "archived_threads", None)
+            if archived is None:
                 continue
             for private in (False, True):
                 try:
-                    async for thread in archived_threads(limit=None, private=private):
-                        channels_to_scan[thread.id] = thread
+                    async for thread in archived(limit=None, private=private):
+                        channels[thread.id] = thread
                 except (discord.Forbidden, discord.HTTPException, TypeError):
                     continue
 
-        for channel in channels_to_scan.values():
+        scanned_channels = 0
+        for channel in channels.values():
             permissions = channel.permissions_for(interaction.guild.me)
             if not (permissions.view_channel and permissions.read_message_history):
                 continue
+            scanned_channels += 1
             try:
-                # Fetch the full message history available to the bot in this channel/thread.
                 async for message in channel.history(limit=None, oldest_first=True):
                     if message.author.id == member.id and message.content.strip():
                         collected.append((message.created_at, message.content.strip()))
             except (discord.Forbidden, discord.HTTPException):
                 continue
-
         collected.sort(key=lambda item: item[0])
-        # Pass every collected message to the sorting pipeline; it batches long histories.
-        source_messages = [content for _, content in collected]
-        try:
-            report = await sort_messages(
-                self.bot.config.groq_api_key, member.display_name, source_messages
+        source_messages = [text for _, text in collected]
+        if len(source_messages) < 5:
+            return await interaction.followup.send(
+                f"I found {len(source_messages)} readable text message(s) from {member.mention} "
+                f"across {scanned_channels} channel/thread(s). At least five are needed. "
+                "Check my View Channel, Read Message History and Message Content Intent permissions.",
+                ephemeral=True,
             )
+        try:
+            report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
         except SortingError as exc:
             return await interaction.followup.send(str(exc), ephemeral=True)
 
@@ -96,184 +91,170 @@ class HouseCupCommands(commands.Cog):
         role = discord.utils.get(interaction.guild.roles, name=house)
         if role is None:
             return await interaction.followup.send(
-                f"I calculated **{house}**, but I couldn't find a role named {house}. "
-                "Ask a server administrator to create the four house roles.",
-                ephemeral=True,
-            )
+                f"I calculated **{house}**, but couldn't find a role with that exact name.", ephemeral=True)
         bot_member = interaction.guild.me
         if not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role:
             return await interaction.followup.send(
-                "I can't assign house roles. Please give me Manage Roles and move my "
-                "bot role above the house roles.", ephemeral=True
-            )
-
+                "I can't assign house roles. Give me Manage Roles and move my bot role above the house roles.",
+                ephemeral=True)
         try:
-            remove_roles = [r for r in member.roles if r.name in HOUSE_ROLES and r != role]
+            remove_roles = [r for r in member.roles if r.name in HOUSES and r != role]
             if role not in member.roles:
                 await member.add_roles(role, reason="The House Cup sorting")
             if remove_roles:
                 await member.remove_roles(*remove_roles, reason="The House Cup sorting")
             self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
         except (discord.Forbidden, discord.HTTPException):
-            return await interaction.followup.send(
-                "I couldn't update your house roles. Check my Manage Roles permission "
-                "and role position, then try again.", ephemeral=True
-            )
+            return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
 
-        scores = "\n".join(
-            f"**{name}:** {score}/100" for name, score in report["house_scores"].items()
-        )
+        scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
         await interaction.followup.send(
-            f"## The Sorting Hat has spoken: {house}!\n"
-            f"**Sorted member:** {member.mention}\n\n"
+            f"## The Sorting Hat has spoken: {house}!\n**Sorted member:** {member.mention}\n\n"
             f"{report['summary']}\n\n{scores}\n\n"
             "_This is a fun fictional sorting, not a scientific personality assessment. "
-            "I only considered messages in channels I can read._",
-            ephemeral=True,
-        )
+            "Only accessible messages were considered._", ephemeral=True)
 
-    @app_commands.command(name="sortinfo", description="View your saved sorting report.")
-    async def sort_info(self, interaction: discord.Interaction):
+    @sort.command(name="info", description="View a member's saved sorting report.")
+    @app_commands.describe(member="The member whose sorting report you want to view")
+    async def sort_info(self, interaction: discord.Interaction, member: discord.Member):
         if not interaction.guild:
             return await interaction.response.send_message("Use this in a server.", ephemeral=True)
-        report = self.bot.storage.get_report(interaction.guild.id, interaction.user.id)
+        report = self.bot.storage.get_report(interaction.guild.id, member.id)
         if not report:
             return await interaction.response.send_message(
-                "You don't have a saved sorting yet. Try /sort!", ephemeral=True
-            )
-        trait_lines = []
+                f"{member.mention} doesn't have a saved sorting yet. Try /sort run.", ephemeral=True)
+        lines = []
         for trait, details in report["traits"].items():
             evidence = f" — “{details['evidence']}”" if details["evidence"] else ""
-            trait_lines.append(f"**{trait.replace('_', ' ').title()}:** {details['score']}/100{evidence}")
-        embed = discord.Embed(
-            title=f"Your Sorting Report — {report['house']}",
-            description="\n".join(trait_lines)[:4000],
-            colour=discord.Colour.blurple(),
-        )
+            lines.append(f"**{trait.replace('_', ' ').title()}:** {details['score']}/100{evidence}")
+        embed = discord.Embed(title=f"Sorting Report — {member.display_name} — {report['house']}",
+                              description="\n".join(lines)[:4000], colour=discord.Colour.blurple())
         embed.set_footer(text="For fun only • Evidence quotes are checked against accessible messages")
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @app_commands.command(name="houseinfo", description="View a house's points and members.")
-    @app_commands.describe(house="The Hogwarts house to view")
+    @house.command(name="info", description="View a house's points and members.")
     @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
     async def house_info(self, interaction: discord.Interaction, house: str):
         if not interaction.guild:
             return await interaction.response.send_message("Use this in a server.", ephemeral=True)
         points = self.bot.storage.get_house_points(interaction.guild.id, house)
-        members = [
-            member.mention for member in interaction.guild.members
-            if any(role.name == house for role in member.roles)
-        ]
-        description = "\n".join(members[:30]) if members else "No members assigned yet."
-        embed = discord.Embed(title=house, description=description,
+        members = [m.mention for m in interaction.guild.members if any(r.name == house for r in m.roles)]
+        embed = discord.Embed(title=house, description="\n".join(members[:30]) if members else "No members assigned yet.",
                               colour=discord.Colour.blurple())
         embed.add_field(name="House points", value=str(points), inline=False)
         await interaction.response.send_message(embed=embed)
 
-    async def _change_points(
-        self, interaction: discord.Interaction, amount: int, reason: str,
-        member: discord.Member | None, house: str | None, entry_type: str,
-    ):
+    async def _apply_points(self, guild: discord.Guild, actor: discord.Member, action: str,
+                            amount: int, target_member: discord.Member | None,
+                            target_house: str | None, reason: str = ""):
+        if target_member is not None:
+            member_house = house_for(target_member)
+            if member_house is None:
+                return "That member needs exactly one recognised house role before receiving or losing member points."
+            signed = amount if action == "add" else -amount
+            self.bot.storage.record_member_points(guild.id, actor.id, target_member.id,
+                                                  member_house, signed, reason, action)
+            return (f"{amount} point(s) {'awarded to' if action == 'add' else 'deducted from'} "
+                    f"{target_member.mention}. {member_house} also {'gains' if action == 'add' else 'loses'} "
+                    f"{amount} house point(s).")
+        signed = amount if action == "add" else -amount
+        self.bot.storage.record_house_points(guild.id, actor.id, target_house, signed, reason, action)
+        return f"{target_house} {'gains' if action == 'add' else 'loses'} {amount} house point(s). No member's personal total changed."
+
+    @house.command(name="points", description="Add or remove points from a member or house.")
+    @app_commands.describe(action="Whether to add or remove points", amount="Number of points",
+                           member="A member (also changes their house total)", house="A house (house total only)",
+                           reason="Optional explanation for the change")
+    @app_commands.choices(action=[app_commands.Choice(name="Add", value="add"),
+                                  app_commands.Choice(name="Remove", value="remove")],
+                          house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
+    async def house_points(self, interaction: discord.Interaction, action: str,
+                           amount: app_commands.Range[int, 1, 10000],
+                           member: discord.Member | None = None, house: str | None = None,
+                           reason: str = ""):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return await interaction.response.send_message("Use this in a server.", ephemeral=True)
         if not can_manage_points(interaction.user):
             return await interaction.response.send_message(
-                "You need an authorised House Cup staff role to change points.",
-                ephemeral=True,
-            )
+                "You need an authorised House Cup staff role to change points. Role names are matched without case or Unicode-style differences.",
+                ephemeral=True)
         if (member is None) == (house is None):
-            return await interaction.response.send_message(
-                "Choose either a member or a house, not both.", ephemeral=True
-            )
-        if amount <= 0 or amount > 10000:
-            return await interaction.response.send_message(
-                "Enter a number from 1 to 10,000.", ephemeral=True
-            )
-        if not reason.strip():
-            return await interaction.response.send_message("Please include a reason.", ephemeral=True)
-        if len(reason.strip()) > 300:
-            return await interaction.response.send_message("Keep the reason to 300 characters or fewer.", ephemeral=True)
+            return await interaction.response.send_message("Choose exactly one target: a member or a house.", ephemeral=True)
+        result = await self._apply_points(interaction.guild, interaction.user, action, amount, member, house, reason.strip()[:300])
+        await interaction.response.send_message(result)
 
-        signed = amount if entry_type == "award" else -amount
-        if member is not None:
-            member_house = house_for(member)
-            if member_house is None:
-                return await interaction.response.send_message(
-                    "That member needs exactly one recognised house role before receiving "
-                    "or losing member points.", ephemeral=True
-                )
-            self.bot.storage.record_member_points(
-                interaction.guild.id, interaction.user.id, member.id,
-                member_house, signed, reason.strip(), entry_type,
-            )
-            message = (
-                f"{amount} point(s) {'awarded to' if signed > 0 else 'deducted from'} "
-                f"{member.mention}. {member_house} also {'gains' if signed > 0 else 'loses'} "
-                f"{amount} house point(s)."
-            )
-        else:
-            self.bot.storage.record_house_points(
-                interaction.guild.id, interaction.user.id, house, signed,
-                reason.strip(), entry_type,
-            )
-            message = (
-                f"{house} {'gains' if signed > 0 else 'loses'} "
-                f"{amount} house point(s). No member's personal total changed."
-            )
-        await interaction.response.send_message(message)
-
-    @app_commands.command(name="addpoints", description="Award points to a member or directly to a house.")
-    @app_commands.describe(amount="Number of points", reason="Why the points are changing",
-                           member="Award member points (also adds to their house)",
-                           house="Award house points only")
-    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
-    async def add_points(
-        self, interaction: discord.Interaction, amount: app_commands.Range[int, 1, 10000],
-        reason: str,
-        member: discord.Member | None = None, house: str | None = None,
-    ):
-        await self._change_points(interaction, amount, reason, member, house, "award")
-
-    @app_commands.command(name="removepoints", description="Deduct points from a member or directly from a house.")
-    @app_commands.describe(amount="Number of points", reason="Why the points are changing",
-                           member="Deduct member points (also deducts from their house)",
-                           house="Deduct house points only")
-    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
-    async def remove_points(
-        self, interaction: discord.Interaction, amount: app_commands.Range[int, 1, 10000],
-        reason: str,
-        member: discord.Member | None = None, house: str | None = None,
-    ):
-        await self._change_points(interaction, amount, reason, member, house, "deduction")
-
-    @app_commands.command(name="leaderboard", description="View the house or member points leaderboard.")
-    @app_commands.describe(board="Which leaderboard to display")
-    @app_commands.choices(board=[
-        app_commands.Choice(name="House leaderboard", value="house"),
-        app_commands.Choice(name="Member leaderboard", value="user"),
-    ])
-    async def leaderboard(self, interaction: discord.Interaction, board: str):
+    @house.command(name="leaderboard", description="View the house points leaderboard.")
+    async def house_leaderboard(self, interaction: discord.Interaction):
         if not interaction.guild:
-            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
-        if board == "house":
-            rows = self.bot.storage.house_leaderboard(interaction.guild.id)
-            lines = [f"**{i}. {house}** — {points} points"
-                     for i, (house, points) in enumerate(rows, 1)]
-            title = "House leaderboard"
-        else:
-            rows = self.bot.storage.user_leaderboard(interaction.guild.id)
-            lines = []
-            for i, row in enumerate(rows, 1):
-                member = interaction.guild.get_member(row["user_id"])
-                name = member.display_name if member else f"Former member ({row['user_id']})"
-                house_name = row["house"] or "Unsorted"
-                lines.append(f"**{i}. {name}** ({house_name}) — {row['member_points']} points")
-            if not lines:
-                lines = ["No member points have been recorded yet."]
-            title = "Member leaderboard"
-        embed = discord.Embed(title=title, description="\n".join(lines),
+            return await interaction.response.send_message("Use this in a server.")
+        rows = self.bot.storage.house_leaderboard(interaction.guild.id)
+        lines = [f"**{i}. {name}** — {points} points" for i, (name, points) in enumerate(rows, 1)]
+        await interaction.response.send_message(embed=discord.Embed(title="House leaderboard",
+                                    description="\n".join(lines), colour=discord.Colour.blurple()))
+
+    @user.command(name="leaderboard", description="View the member points leaderboard.")
+    async def user_leaderboard(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Use this in a server.")
+        rows = self.bot.storage.user_leaderboard(interaction.guild.id)
+        lines = []
+        for i, row in enumerate(rows, 1):
+            member = interaction.guild.get_member(row["user_id"])
+            name = member.display_name if member else f"Former member ({row['user_id']})"
+            lines.append(f"**{i}. {name}** ({row['house'] or 'Unsorted'}) — {row['member_points']} points")
+        embed = discord.Embed(title="Member leaderboard",
+                              description="\n".join(lines) if lines else "No member points have been recorded yet.",
                               colour=discord.Colour.blurple())
         await interaction.response.send_message(embed=embed)
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
+            return
+        if not can_manage_points(message.author):
+            return
+        if message.content.startswith(("!", "/", ".")):
+            return
+        roster = [{"id": m.id, "display_name": m.display_name, "username": m.name}
+                  for m in message.guild.members if not m.bot]
+        parsed = await interpret_point_message(self.bot.config.groq_api_key, message.content,
+                                               roster, [m.id for m in message.mentions])
+        if not parsed:
+            return
+        target_member = None
+        target_house = None
+        if parsed["target_type"] == "house":
+            matches = [h for h in HOUSES if normalise(h) == normalise(parsed["target"])]
+            if len(matches) != 1:
+                return
+            target_house = matches[0]
+        else:
+            mention_ids = {m.id for m in message.mentions}
+            if len(mention_ids) == 1:
+                target_member = message.guild.get_member(next(iter(mention_ids)))
+            else:
+                needle = normalise(parsed["target"])
+                matches = [m for m in message.guild.members if not m.bot and
+                           needle in {normalise(m.display_name), normalise(m.name)}]
+                if not matches:
+                    matches = [m for m in message.guild.members if not m.bot and
+                               (needle in normalise(m.display_name) or needle in normalise(m.name))]
+                if len(matches) != 1:
+                    await message.reply("I couldn't confidently identify that member. Please clarify their name or mention them.", mention_author=False)
+                    return
+                target_member = matches[0]
+        if target_member is None and target_house is None:
+            return
+        if not self.bot.storage.claim_point_message(message.guild.id, message.id):
+            return
+        try:
+            result = await self._apply_points(message.guild, message.author, parsed["action"],
+                                              parsed["amount"], target_member, target_house,
+                                              parsed["reason"])
+        except Exception:
+            await message.reply("I couldn't complete that points change. No confirmation was issued; please check the points before retrying.", mention_author=False)
+            return
+        await message.reply(result, mention_author=False)
 
 
 async def setup(bot: commands.Bot):
