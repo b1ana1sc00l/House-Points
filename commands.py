@@ -265,23 +265,41 @@ class HouseCupCommands(commands.Cog):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="sortinfo", description="View a member's saved sorting report.")
-    @app_commands.describe(member="The member whose sorting report you want to view")
-    async def sort_info(self, interaction: discord.Interaction, member: discord.Member):
+    @app_commands.command(name="houseinfo", description="View a member's complete Sorting Hat analysis.")
+    @app_commands.describe(member="The member whose sorting analysis you want to view")
+    async def house_info(self, interaction: discord.Interaction, member: discord.Member):
         if not interaction.guild:
             return await interaction.response.send_message("Use this in a server.", ephemeral=True)
         report = self.bot.storage.get_report(interaction.guild.id, member.id)
         if not report:
-            return await interaction.response.send_message(
-                f"{member.mention} doesn't have a saved sorting yet. Try /sort run.", ephemeral=True)
-        lines = []
-        for trait, details in report["traits"].items():
-            evidence = f" — “{details['evidence']}”" if details["evidence"] else ""
-            lines.append(f"**{trait.replace('_', ' ').title()}:** {details['score']}/100{evidence}")
-        embed = discord.Embed(title=f"Sorting Report — {member.display_name} — {report['house']}",
-                              description="\n".join(lines)[:4000], colour=discord.Colour.blurple())
-        embed.set_footer(text="For fun only • Evidence quotes are checked against accessible messages")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+            return await interaction.response.send_message(f"{member.mention} does not have a saved sorting report yet.", ephemeral=True)
+        stats = report.get("message_stats", {})
+        ranking = sorted(report["house_scores"].items(), key=lambda item: item[1], reverse=True)
+        overview = [f"**Member:** {member.mention}", f"**Assigned house:** {report['house']}", "", "🏆 **House ranking**"]
+        for index, (name, score) in enumerate(ranking, 1):
+            gap = ranking[0][1] - score
+            overview.append(f"{index}. **{name} — {score}/100**" + (" · Highest score" if index == 1 else f" · {gap} points behind first"))
+        overview.extend(["", "📊 **Message statistics**",
+            f"Messages checked: **{stats.get('messages_checked', 'Not recorded')}**",
+            f"New messages found: **{stats.get('new_messages', 'Not recorded')}**",
+            f"New messages saved: **{stats.get('saved_messages', 'Not recorded')}**",
+            f"Total messages analysed: **{stats.get('total_messages_analysed', 'Not recorded')}**",
+            f"Channels/threads checked: **{stats.get('channels_checked', 'Not recorded')}**",
+            f"Sorting duration: **{stats.get('sorting_duration', 'Not recorded')} seconds**"])
+        embeds = [discord.Embed(title="🎩 The Sorting Hat — Complete Analysis", description="\\n".join(overview), colour=discord.Colour.green())]
+        house_traits = {"Gryffindor": ("courage", "nerve", "determination"), "Hufflepuff": ("loyalty", "fairness", "patience"), "Ravenclaw": ("curiosity", "wit", "creativity"), "Slytherin": ("ambition", "resourcefulness", "strategic_thinking")}
+        colours = {"Gryffindor": discord.Colour.red(), "Hufflepuff": discord.Colour.gold(), "Ravenclaw": discord.Colour.blue(), "Slytherin": discord.Colour.green()}
+        for house, traits in house_traits.items():
+            parts = [f"**House score:** {report['house_scores'][house]}/100"]
+            for trait in traits:
+                detail = report["traits"][trait]
+                parts.append(f"**{trait.replace('_', ' ').title()} — {detail['score']}/100**")
+                parts.append(f"**Explanation:** {detail.get('explanation') or 'No explanation available.'}")
+                if detail.get("evidence"):
+                    parts.append(f"**Evidence:**\\n> {detail['evidence']}")
+                parts.append("")
+            embeds.append(discord.Embed(title=f"{house} — Trait Analysis", description="\\n".join(parts)[:4000], colour=colours[house]))
+        await interaction.response.send_message(embeds=embeds)
 
     async def _apply_points(self, guild: discord.Guild, actor: discord.Member, action: str,
                             amount: int, target_member: discord.Member | None,
@@ -299,25 +317,6 @@ class HouseCupCommands(commands.Cog):
         signed = amount if action == "add" else -amount
         self.bot.storage.record_house_points(guild.id, actor.id, target_house, signed, reason, action)
         return f"{target_house} {'gains' if action == 'add' else 'loses'} {amount} house point(s). No member's personal total changed."
-
-    @app_commands.command(name="houseinfo", description="View house information and current points.")
-    @app_commands.choices(house=[app_commands.Choice(name=h, value=h) for h in HOUSES])
-    @app_commands.describe(house="Optional house to view; leave blank to show all houses")
-    async def house_info_legacy(self, interaction: discord.Interaction, house: str | None = None):
-        if not interaction.guild:
-            return await interaction.response.send_message("Use this in a server.")
-        houses = [house] if house else list(HOUSES)
-        lines = []
-        for name in houses:
-            points = self.bot.storage.get_house_points(interaction.guild.id, name)
-            count = sum(
-                1 for member in interaction.guild.members
-                if normalise(name) in {normalise(r.name) for r in member.roles}
-            )
-            lines.append(f"**{name}** — {points} points • {count} member(s)")
-        embed = discord.Embed(title="House information", description="\\n".join(lines),
-                              colour=discord.Colour.blurple())
-        await interaction.response.send_message(embed=embed)
 
     async def _legacy_points_command(self, interaction: discord.Interaction, action: str,
                                      amount: int, member: discord.Member | None,
