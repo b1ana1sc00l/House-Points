@@ -501,6 +501,13 @@ class HouseCupCommands(commands.Cog):
                                               parsed["amount"], target_member, target_house,
                                               parsed["reason"])
         except Exception:
+            logging.getLogger(__name__).exception(
+                "Natural-language point update failed: guild=%s actor=%s target_user=%s "
+                "target_house=%s action=%s amount=%s",
+                message.guild.id, message.author.id,
+                target_member.id if target_member else None,
+                target_house, parsed["action"], parsed["amount"],
+            )
             await message.reply("I couldn't complete that points change. No confirmation was issued; please check the points before retrying.", mention_author=False)
             return
         await message.reply(result, mention_author=False)
