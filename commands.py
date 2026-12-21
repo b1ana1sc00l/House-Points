@@ -351,13 +351,12 @@ class HouseCupCommands(commands.Cog):
                               f"**Score:** {detail['score']:.1f}/100", "",
                               f"**Explanation:** {detail.get('explanation') or 'No explanation available.'}", "",
                               f"**Trait meaning:** {trait_meanings[trait]}", "",
-                              "**Evidence from messages:**"])
-                evidence = detail.get("evidence")
-                evidence_items = evidence if isinstance(evidence, list) else ([evidence] if evidence else [])
-                if evidence_items:
-                    parts.extend(f"> {number}. {excerpt}" for number, excerpt in enumerate(evidence_items, 1))
+                              "**Evidence patterns:**"])
+                evidence_summary = detail.get("evidence_summary", "")
+                if evidence_summary:
+                    parts.append(evidence_summary)
                 else:
-                    parts.append("No suitable message excerpt was available.")
+                    parts.append("No clear recurring pattern was identified for this trait.")
                 parts.append("")
             await interaction.followup.send(embed=discord.Embed(
                 title=f"{emojis[house]} {house} — Trait Analysis",
