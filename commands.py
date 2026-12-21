@@ -261,7 +261,9 @@ class HouseCupCommands(commands.Cog):
             return
         if message.content.startswith(("!", "/", ".")):
             return
-        roster = [{"id": m.id, "display_name": m.display_name, "username": m.name}
+        roster = [{"id": m.id, "display_name": m.display_name, "username": m.name,
+                   "normalised_display_name": normalise(m.display_name),
+                   "normalised_username": normalise(m.name)}
                   for m in message.guild.members if not m.bot]
         parsed = await interpret_point_message(self.bot.config.groq_api_key, message.content,
                                                roster, [m.id for m in message.mentions])
