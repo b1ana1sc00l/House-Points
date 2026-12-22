@@ -195,7 +195,7 @@ class HouseCupCommands(commands.Cog):
                     interaction.guild.id, member.id, new_records
                 )
                 source_messages = self.bot.storage.get_sorting_messages(
-                    interaction.guild.id, member.id
+                    interaction.guild.id, member.id, SORT_EXCLUDED_CHANNEL_IDS
                 )
                 total_found = len(source_messages)
                 analysis_messages = representative_message_sample(source_messages)
