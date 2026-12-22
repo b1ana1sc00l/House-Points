@@ -2,7 +2,6 @@
 import asyncio
 import json
 import logging
-import math
 from groq import Groq
 
 MODEL = "openai/gpt-oss-20b"
@@ -70,11 +69,7 @@ Message: {json.dumps(content, ensure_ascii=False)}
             return None
         if not isinstance(data.get("target"), str) or not data["target"].strip():
             return None
-        try:
-            confidence = float(data.get("confidence", 0))
-        except (TypeError, ValueError):
-            return None
-        if not math.isfinite(confidence) or not 0.75 <= confidence <= 1.0:
+        if float(data.get("confidence", 0)) < 0.75:
             return None
         reason = data.get("reason")
         return {
