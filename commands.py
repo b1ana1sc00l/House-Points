@@ -11,7 +11,16 @@ from sorting import sort_messages, SortingError
 from storage import HOUSES
 from points_parser import interpret_point_message
 
-SORT_MESSAGE_LIMIT = 1500
+# Sorting scan controls. Excluded IDs are Discord channel/thread IDs, not names.
+# Add IDs here to keep specific channels out of every sorting scan.
+SORT_EXCLUDED_CHANNEL_IDS: set[int] = set()
+
+# Maximum messages inspected across all accessible channels in one /sort run.
+SORT_SCAN_MESSAGE_LIMIT = 12000
+# Stop collecting once this many messages from the target member have been found.
+SORT_TARGET_MESSAGE_LIMIT = 1500
+# Keep the AI assessment bounded while sampling across the member's full stored history.
+SORT_ANALYSIS_MESSAGE_LIMIT = 500
 POINTS_ROLES = {
     "Councillor", "Keeper", "Minister For Magic", "Elder",
     "Wundersmith", "Deputy Headmistress",
@@ -57,6 +66,18 @@ def balanced_message_sample(messages_by_channel: dict[int, list[tuple[object, st
             break
     selected.sort(key=lambda item: item[0])
     return [content for _, content in selected]
+
+
+def representative_message_sample(messages: list[str],
+                                limit: int = SORT_ANALYSIS_MESSAGE_LIMIT) -> list[str]:
+    """Sample evenly across the full chronological history, not just the newest messages."""
+    if len(messages) <= limit:
+        return messages
+    if limit <= 1:
+        return [messages[-1]]
+    last_index = len(messages) - 1
+    indices = [round(i * last_index / (limit - 1)) for i in range(limit)]
+    return [messages[index] for index in indices]
 
 
 class HouseCupCommands(commands.Cog):
@@ -110,45 +131,70 @@ class HouseCupCommands(commands.Cog):
                 scanned_channels = 0
                 messages_read = 0
                 matched_messages = 0
-                slow_channels = []
-                # Discord's channel-history endpoint cannot filter by author.
-                # Fetch a bounded, evenly distributed slice, then retain only the
-                # specified member's messages for sorting.
-                channel_count = len(eligible_channels)
-                base_quota, extra_quota = divmod(SORT_MESSAGE_LIMIT, channel_count) if channel_count else (0, 0)
-                for index, channel in enumerate(eligible_channels):
-                    channel_quota = base_quota + (1 if index < extra_quota else 0)
-                    if channel_quota <= 0:
-                        break
-                    scanned_channels += 1
-                    channel_started = time.perf_counter()
-                    channel_read = 0
-                    try:
-                        async for message in channel.history(limit=channel_quota, oldest_first=False):
-                            messages_read += 1
-                            channel_read += 1
-                            if message.author.id == member.id and message.content.strip():
-                                messages_by_channel.setdefault(channel.id, []).append(
-                                    (message.id, message.created_at.isoformat(), message.content.strip())
-                                )
-                                matched_messages += 1
-                    except (discord.Forbidden, discord.HTTPException) as exc:
-                        logger.warning(
-                            "SORT SCAN channel_error guild=%s channel=%s channel_id=%s error=%s",
-                            interaction.guild.id, getattr(channel, "name", "unknown"), channel.id,
-                            type(exc).__name__
-                        )
+                bot_messages_skipped = 0
+                excluded_channels_skipped = 0
+                scan_iterators = []
+                channel_names = {}
+                for channel in eligible_channels:
+                    if channel.id in SORT_EXCLUDED_CHANNEL_IDS:
+                        excluded_channels_skipped += 1
                         continue
-                    channel_seconds = time.perf_counter() - channel_started
-                    if channel_seconds >= 2:
-                        slow_channels.append((channel_seconds, getattr(channel, "name", "unknown"), channel_read))
+                    scanned_channels += 1
+                    channel_names[channel.id] = getattr(channel, "name", "unknown")
+                    scan_iterators.append(
+                        (channel.id, channel.history(
+                            limit=SORT_SCAN_MESSAGE_LIMIT, oldest_first=False
+                        ).__aiter__())
+                    )
+
+                # Round-robin through channel histories. This avoids giving the
+                # first channels all the scan budget and reaches older messages
+                # in busy channels when more evidence is needed.
+                active_iterators = list(scan_iterators)
+                while (active_iterators
+                       and messages_read < SORT_SCAN_MESSAGE_LIMIT
+                       and matched_messages < SORT_TARGET_MESSAGE_LIMIT):
+                    next_round = []
+                    for channel_id, iterator in active_iterators:
+                        if (messages_read >= SORT_SCAN_MESSAGE_LIMIT
+                                or matched_messages >= SORT_TARGET_MESSAGE_LIMIT):
+                            break
+                        try:
+                            message = await iterator.__anext__()
+                        except StopAsyncIteration:
+                            continue
+                        except (discord.Forbidden, discord.HTTPException) as exc:
+                            logger.warning(
+                                "SORT SCAN channel_error guild=%s channel=%s channel_id=%s error=%s",
+                                interaction.guild.id, channel_names[channel_id], channel_id,
+                                type(exc).__name__
+                            )
+                            continue
+
+                        next_round.append((channel_id, iterator))
+                        messages_read += 1
+
+                        # Bot accounts and webhook posts are never sorting evidence.
+                        if message.author.bot or message.webhook_id is not None:
+                            bot_messages_skipped += 1
+                            continue
+
+                        if message.author.id == member.id and message.content.strip():
+                            messages_by_channel.setdefault(channel_id, []).append(
+                                (message.id, message.created_at.isoformat(), message.content.strip())
+                            )
+                            matched_messages += 1
+
+                    active_iterators = next_round
 
                 scan_seconds = time.perf_counter() - scan_started
                 logger.info(
                     "SORT TIMING guild=%s member=%s stage=history_scan seconds=%.2f "
-                    "accessible_channels=%s messages_read=%s global_limit=%s target_messages=%s",
+                    "accessible_channels=%s excluded_channels=%s messages_read=%s "
+                    "scan_limit=%s target_messages=%s bot_messages_skipped=%s",
                     interaction.guild.id, member.id, scan_seconds, scanned_channels,
-                    messages_read, SORT_MESSAGE_LIMIT, matched_messages
+                    excluded_channels_skipped, messages_read, SORT_SCAN_MESSAGE_LIMIT,
+                    matched_messages, bot_messages_skipped
                 )
                 for seconds, channel_name, count in sorted(slow_channels, reverse=True)[:5]:
                     logger.info(
@@ -171,6 +217,7 @@ class HouseCupCommands(commands.Cog):
                     interaction.guild.id, member.id
                 )
                 total_found = len(source_messages)
+                analysis_messages = representative_message_sample(source_messages)
                 logger.info(
                     "SORT TIMING guild=%s member=%s stage=sampling seconds=%.3f "
                     "newly_found=%s newly_stored=%s cumulative_stored=%s",
@@ -187,11 +234,11 @@ class HouseCupCommands(commands.Cog):
                 stage = "Groq assessment"
                 groq_started = time.perf_counter()
                 logger.info(
-                    "SORT START guild=%s member=%s cumulative_messages=%s newly_stored=%s",
-                    interaction.guild.id, member.id, len(source_messages), newly_stored
+                    "SORT START guild=%s member=%s stored_messages=%s analysis_messages=%s newly_stored=%s",
+                    interaction.guild.id, member.id, len(source_messages), len(analysis_messages), newly_stored
                 )
                 try:
-                    report = await sort_messages(self.bot.config.groq_api_key, member.display_name, source_messages)
+                    report = await sort_messages(self.bot.config.groq_api_key, member.display_name, analysis_messages)
                 except SortingError as exc:
                     logger.exception(
                         "SORT FAILED guild=%s member=%s stage=groq_assessment seconds=%.2f",
@@ -246,10 +293,12 @@ class HouseCupCommands(commands.Cog):
                 )
                 report["message_stats"] = {
                     "messages_checked": messages_read,
+                    "bot_messages_skipped": bot_messages_skipped,
+                    "excluded_channels_skipped": excluded_channels_skipped,
                     "new_messages": newly_stored,
                     "old_messages": max(0, len(source_messages) - newly_stored),
                     "stored_messages": len(source_messages),
-                    "total_messages_analysed": len(source_messages),
+                    "total_messages_analysed": len(analysis_messages),
                     "sorting_duration": round(time.perf_counter() - sort_started, 2),
                     "channels_checked": scanned_channels,
                 }
