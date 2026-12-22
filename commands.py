@@ -1,4 +1,5 @@
 """Discord commands and natural-language point management for The House Cup."""
+import asyncio
 import logging
 import time
 import unicodedata
@@ -12,18 +13,17 @@ from points_parser import interpret_point_message
 
 # Sorting scan controls. Excluded IDs are Discord channel/thread IDs, not names.
 # Add IDs here to keep specific channels out of every sorting scan.
-SORT_EXCLUDED_CHANNEL_IDS: set[int] = {
-    1558370388994555955,
-    1569874460494921818,
-    1575343133367996478,
-    1575343272618885150,
-    1539879045993336852,
-    1579237468975272098,
-    1579237652979388507,
-    1536262005953134663,
-    1573246976139460659,
-    1573248735092146237,
-}
+SORT_EXCLUDED_CHANNEL_IDS: set[int] = set(1558370388994555955,
+                                         1569874460494921818,
+                                         1575343133367996478,
+                                         1575343272618885150,
+                                         1539879045993336852,
+                                         1579237468975272098,
+                                         1579237652979388507,
+                                         1536262005953134663,
+                                         1573246976139460659,
+                                         1573248735092146237,
+                                         )
 
 # Maximum messages inspected across all accessible channels in one /sort run.
 SORT_SCAN_MESSAGE_LIMIT = 12000
@@ -52,6 +52,30 @@ def house_for(member: discord.Member) -> str | None:
 def can_manage_points(member: discord.Member) -> bool:
     allowed = {normalise(name) for name in POINTS_ROLES}
     return member.guild.owner_id == member.id or any(normalise(role.name) in allowed for role in member.roles)
+
+
+def balanced_message_sample(messages_by_channel: dict[int, list[tuple[object, str]]],
+                            limit: int = SORT_MESSAGE_LIMIT) -> list[str]:
+    """Choose up to the total limit, distributing selections across channels."""
+    channels = [sorted(messages, key=lambda item: item[0])
+                for messages in messages_by_channel.values() if messages]
+    selected = []
+    positions = [0] * len(channels)
+    remaining = sum(len(channel) for channel in channels)
+    while len(selected) < limit and remaining:
+        progressed = False
+        for index, channel in enumerate(channels):
+            if len(selected) >= limit:
+                break
+            if positions[index] < len(channel):
+                selected.append(channel[positions[index]])
+                positions[index] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    selected.sort(key=lambda item: item[0])
+    return [content for _, content in selected]
 
 
 def representative_message_sample(messages: list[str],
@@ -194,7 +218,7 @@ class HouseCupCommands(commands.Cog):
                     interaction.guild.id, member.id, new_records
                 )
                 source_messages = self.bot.storage.get_sorting_messages(
-                    interaction.guild.id, member.id, SORT_EXCLUDED_CHANNEL_IDS
+                    interaction.guild.id, member.id
                 )
                 total_found = len(source_messages)
                 analysis_messages = representative_message_sample(source_messages)
@@ -261,9 +285,11 @@ class HouseCupCommands(commands.Cog):
                         await member.add_roles(role, reason="The House Cup sorting")
                     if remove_roles:
                         await member.remove_roles(*remove_roles, reason="The House Cup sorting")
+                    self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
                 except (discord.Forbidden, discord.HTTPException):
                     return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
 
+                scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
                 logger.info(
                     "SORT TIMING guild=%s member=%s stage=role_assignment seconds=%.2f total_seconds=%.2f",
                     interaction.guild.id, member.id, time.perf_counter() - assignment_started,
@@ -485,8 +511,7 @@ class HouseCupCommands(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if (not message.guild or message.author.bot or message.webhook_id is not None
-                or not isinstance(message.author, discord.Member)):
+        if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
             return
         if not can_manage_points(message.author):
             return
