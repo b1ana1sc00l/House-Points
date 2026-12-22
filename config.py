@@ -33,24 +33,29 @@ def load_config() -> Config:
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is missing. Add it to your hosting environment.")
 
-    raw_ids = os.getenv("GUILD_IDS", os.getenv("GUILD_ID", "")).strip()
+    raw_ids = os.getenv("GUILD_IDS", "").strip() or os.getenv("GUILD_ID", "").strip()
     try:
         guild_ids = tuple(dict.fromkeys(int(part.strip()) for part in raw_ids.split(",") if part.strip()))
+        if any(guild_id <= 0 for guild_id in guild_ids):
+            raise ValueError("Guild IDs must be positive integers.")
     except ValueError as exc:
         raise RuntimeError("GUILD_IDS must be comma-separated numeric Discord server IDs.") from exc
 
-    database_path = os.getenv("DATABASE_PATH", "data/house_cup.sqlite3").strip()
+    database_path = os.getenv("DATABASE_PATH", "").strip() or "data/house_cup.sqlite3"
     Path(database_path).parent.mkdir(parents=True, exist_ok=True)
     try:
         health_port = int(os.getenv("HEALTH_PORT", "10000"))
     except ValueError as exc:
         raise RuntimeError("HEALTH_PORT must be a number.") from exc
 
+    if not 1 <= health_port <= 65535:
+        raise RuntimeError("HEALTH_PORT must be between 1 and 65535.")
+
     return Config(
         discord_token=token,
         groq_api_key=api_key,
         guild_ids=guild_ids,
         database_path=database_path,
-        health_host=os.getenv("HEALTH_HOST", "0.0.0.0"),
+        health_host=os.getenv("HEALTH_HOST", "").strip() or "0.0.0.0",
         health_port=health_port,
     )
