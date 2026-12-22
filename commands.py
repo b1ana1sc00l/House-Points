@@ -1,5 +1,4 @@
 """Discord commands and natural-language point management for The House Cup."""
-import asyncio
 import logging
 import time
 import unicodedata
@@ -262,11 +261,9 @@ class HouseCupCommands(commands.Cog):
                         await member.add_roles(role, reason="The House Cup sorting")
                     if remove_roles:
                         await member.remove_roles(*remove_roles, reason="The House Cup sorting")
-                    self.bot.storage.save_report(interaction.guild.id, member.id, house, report)
                 except (discord.Forbidden, discord.HTTPException):
                     return await interaction.followup.send("I couldn't update the member's house roles. Check my role permissions.", ephemeral=True)
 
-                scores = "\n".join(f"**{name}:** {score}/100" for name, score in report["house_scores"].items())
                 logger.info(
                     "SORT TIMING guild=%s member=%s stage=role_assignment seconds=%.2f total_seconds=%.2f",
                     interaction.guild.id, member.id, time.perf_counter() - assignment_started,
