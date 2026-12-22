@@ -232,17 +232,24 @@ class Storage:
             )
             return db.total_changes - before
 
-    def get_sorting_messages(self, guild_id: int, user_id: int) -> list[str]:
-        """Return all distinct stored messages for a member in chronological order."""
+    def get_sorting_messages(
+        self, guild_id: int, user_id: int,
+        excluded_channel_ids: set[int] | None = None,
+    ) -> list[str]:
+        """Return chronological messages, optionally excluding selected channels."""
+        excluded = sorted(excluded_channel_ids or ())
+        query = """
+            SELECT content FROM sorting_messages
+            WHERE guild_id=? AND user_id=?
+        """
+        params: list[int] = [guild_id, user_id]
+        if excluded:
+            placeholders = ",".join("?" for _ in excluded)
+            query += f" AND channel_id NOT IN ({placeholders})"
+            params.extend(excluded)
+        query += " ORDER BY message_created_at ASC, message_id ASC"
         with self._lock, self._db() as db:
-            rows = db.execute(
-                """
-                SELECT content FROM sorting_messages
-                WHERE guild_id=? AND user_id=?
-                ORDER BY message_created_at ASC, message_id ASC
-                """,
-                (guild_id, user_id),
-            ).fetchall()
+            rows = db.execute(query, params).fetchall()
             return [row["content"] for row in rows]
 
     def claim_point_message(self, guild_id: int, message_id: int) -> bool:
