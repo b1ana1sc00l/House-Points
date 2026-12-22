@@ -488,7 +488,8 @@ class HouseCupCommands(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
+        if (not message.guild or message.author.bot or message.webhook_id is not None
+                or not isinstance(message.author, discord.Member)):
             return
         if not can_manage_points(message.author):
             return
