@@ -4,10 +4,10 @@ A Harry Potter-inspired Discord bot for house sorting and house points.
 
 ## Features
 
-- `/sort` — sort yourself or a selected server member using recent messages from readable channels and accessible threads.
-- `/sortinfo` — view a selected member's saved sorting report.
-- `/houseinfo` — view house members and points.
-- `/addpoints` and `/removepoints` — add or remove points from exactly one member or house; reason is optional.
+- `/sort run` — sort yourself or a selected server member using all accessible text messages collected from readable channels and threads.
+- `/sort info` — view a selected member's saved sorting report.
+- `/house info` — view a house's members and points.
+- `/house points` — add or remove points from exactly one member or house; reason is optional.
 - `/house leaderboard` — rank the four houses by points.
 - `/user leaderboard` — rank members by personal points.
 - Natural-language point instructions in ordinary messages by authorised staff, with or without a member mention.
@@ -66,13 +66,13 @@ Never commit tokens, API keys, a real `.env` file, or the database.
 
 ## Sorting limitations and privacy
 
-The bot scans server text channels and accessible threads where it has both View Channel and Read Message History permissions. It cannot read DMs, deleted messages, or channels it cannot access. The sorting feature can attempt an assessment with one or more readable, non-empty text messages. A larger history generally provides more balanced evidence. Discord's Message Content Intent must be enabled both in code and in the Developer Portal.
+The bot scans server text channels and accessible threads where it has both View Channel and Read Message History permissions. It cannot read DMs, deleted messages, or channels it cannot access. The sorting feature requires at least five readable, non-empty text messages. Discord's Message Content Intent must be enabled both in code and in the Developer Portal.
 
-The scanner checks up to 12,000 messages across eligible channels per run and collects up to 1,500 messages from the selected member. The AI assesses a representative sample of up to 500 messages from the stored history. Messages from bots and webhooks are ignored. Channel IDs listed in `SORT_EXCLUDED_CHANNEL_IDS` in `commands.py` are excluded from both new scans and previously stored sorting evidence. Collected message text is sent to Groq to generate the entertainment-only sorting report; the report describes broad patterns rather than quoting individual messages. Tell server members how this feature works before using it. Sorting is fictional entertainment, not a scientific personality assessment.
+Collected message text is sent to Groq to generate the entertainment-only sorting report. Evidence quotes are checked against the collected messages. Tell server members how this feature works before using it. Sorting is fictional entertainment, not a scientific personality assessment.
 
 ## Natural-language point changes
 
-Authorised staff can write ordinary, clear instructions in different phrasings, with or without mentioning the target member. The interpreter checks ordinary messages from authorised staff, then validates the proposed action, amount and target. It may occasionally misunderstand a message, so staff should check the confirmation and use slash commands for anything ambiguous. Member matching must be unique; uncertain or ambiguous targets are not changed. Ordinary discussion should not change points.
+Authorised staff can write ordinary, clear instructions in different phrasings, with or without mentioning the target member. The interpreter only considers messages that look like possible point instructions, then validates the proposed action, amount and target. Member matching must be unique; uncertain or ambiguous targets are not changed. Ordinary discussion should not change points.
 
 Because this uses an AI language model, it is not a guarantee that every possible phrasing will be understood. The slash command is the reliable fallback. Natural-language point changes use the same database and audit history as slash commands.
 
