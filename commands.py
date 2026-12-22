@@ -13,17 +13,18 @@ from points_parser import interpret_point_message
 
 # Sorting scan controls. Excluded IDs are Discord channel/thread IDs, not names.
 # Add IDs here to keep specific channels out of every sorting scan.
-SORT_EXCLUDED_CHANNEL_IDS: set[int] = (1558370388994555955,
-                                       1569874460494921818,
-                                       1575343133367996478,
-                                       1575343272618885150,
-                                       1539879045993336852,
-                                       1579237468975272098,
-                                       1579237652979388507,
-                                       1536262005953134663,
-                                       1573246976139460659,
-                                       1573248735092146237,
-                                       )
+SORT_EXCLUDED_CHANNEL_IDS: set[int] = {
+    1558370388994555955,
+    1569874460494921818,
+    1575343133367996478,
+    1575343272618885150,
+    1539879045993336852,
+    1579237468975272098,
+    1579237652979388507,
+    1536262005953134663,
+    1573246976139460659,
+    1573248735092146237,
+}
 
 # Maximum messages inspected across all accessible channels in one /sort run.
 SORT_SCAN_MESSAGE_LIMIT = 12000
@@ -52,30 +53,6 @@ def house_for(member: discord.Member) -> str | None:
 def can_manage_points(member: discord.Member) -> bool:
     allowed = {normalise(name) for name in POINTS_ROLES}
     return member.guild.owner_id == member.id or any(normalise(role.name) in allowed for role in member.roles)
-
-
-def balanced_message_sample(messages_by_channel: dict[int, list[tuple[object, str]]],
-                            limit: int = SORT_MESSAGE_LIMIT) -> list[str]:
-    """Choose up to the total limit, distributing selections across channels."""
-    channels = [sorted(messages, key=lambda item: item[0])
-                for messages in messages_by_channel.values() if messages]
-    selected = []
-    positions = [0] * len(channels)
-    remaining = sum(len(channel) for channel in channels)
-    while len(selected) < limit and remaining:
-        progressed = False
-        for index, channel in enumerate(channels):
-            if len(selected) >= limit:
-                break
-            if positions[index] < len(channel):
-                selected.append(channel[positions[index]])
-                positions[index] += 1
-                remaining -= 1
-                progressed = True
-        if not progressed:
-            break
-    selected.sort(key=lambda item: item[0])
-    return [content for _, content in selected]
 
 
 def representative_message_sample(messages: list[str],
