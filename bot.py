@@ -1,6 +1,7 @@
 """Entry point for The House Cup Discord bot."""
 import asyncio
 import logging
+import unicodedata
 
 import discord
 from aiohttp import web
@@ -43,11 +44,24 @@ class HouseCupBot(commands.Bot):
         log.info("Logged in as %s (ID: %s)", self.user, self.user.id)
         await self.start_health_server()
 
+    @staticmethod
+    def _normalise_role_name(value: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
     async def on_member_update(self, before: discord.Member, after: discord.Member):
         if before.guild.id != after.guild.id:
             return
-        before_houses = {r.name for r in before.roles if r.name in HOUSES}
-        after_houses = {r.name for r in after.roles if r.name in HOUSES}
+        canonical = {self._normalise_role_name(house): house for house in HOUSES}
+        before_houses = {
+            canonical[self._normalise_role_name(role.name)]
+            for role in before.roles
+            if self._normalise_role_name(role.name) in canonical
+        }
+        after_houses = {
+            canonical[self._normalise_role_name(role.name)]
+            for role in after.roles
+            if self._normalise_role_name(role.name) in canonical
+        }
         if before_houses != after_houses:
             selected = next(iter(after_houses)) if len(after_houses) == 1 else None
             self.storage.set_house(after.guild.id, after.id, selected)
