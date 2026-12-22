@@ -99,7 +99,7 @@ class HouseCupCommands(commands.Cog):
         sort_started = time.perf_counter()
         stage = "starting"
         try:
-                messages_by_channel: dict[int, list[tuple[object, str]]] = {}
+                messages_by_channel: dict[int, list[tuple[int, str, str]]] = {}
                 stage = "channel and thread discovery"
                 discovery_started = time.perf_counter()
                 channels = {c.id: c for c in interaction.guild.text_channels}
@@ -362,6 +362,8 @@ class HouseCupCommands(commands.Cog):
             f"**New messages:** {stats.get('new_messages', 'Not recorded')}",
             f"**Old messages:** {stats.get('old_messages', 'Not recorded')}",
             f"**Total messages stored:** {stats.get('stored_messages', 'Not recorded')}",
+            f"**Bot/webhook messages skipped:** {stats.get('bot_messages_skipped', 'Not recorded')}",
+            f"**Excluded channels skipped:** {stats.get('excluded_channels_skipped', 'Not recorded')}",
             f"**Sorting duration:** {stats.get('sorting_duration', 'Not recorded')} seconds"])
         if report.get("sorted_at"):
             overview.append(f"**Sorted at:** {report['sorted_at']}")
