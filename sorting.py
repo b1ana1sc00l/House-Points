@@ -193,7 +193,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         try:
             completion = await asyncio.to_thread(request, _make_prompt(username, batch))
             raw = json.loads(completion.choices[0].message.content)
-            reports.append(_clean_report(raw, batch))
+            reports.append((len(batch), _clean_report(raw, batch)))
         except SortingError:
             raise
         except Exception as exc:
@@ -209,11 +209,23 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
     traits = {}
     for house, names in HOUSES.items():
         for trait in names:
-            entries = [report["traits"][trait] for report in reports]
-            evidence_entry = next((entry for entry in entries if entry["evidence_summary"]), entries[0])
-            explanations = [entry["explanation"] for entry in entries if entry["explanation"]]
+            entries = [
+                (message_count, report["traits"][trait])
+                for message_count, report in reports
+            ]
+            total_weight = sum(message_count for message_count, _ in entries)
+            evidence_entry = next(
+                (entry for _, entry in entries if entry["evidence_summary"]),
+                entries[0][1],
+            )
+            explanations = [
+                entry["explanation"] for _, entry in entries if entry["explanation"]
+            ]
             traits[trait] = {
-                "score": round(sum(entry["score"] for entry in entries) / len(entries)),
+                "score": round(
+                    sum(entry["score"] * message_count
+                        for message_count, entry in entries) / total_weight
+                ),
                 "evidence_summary": evidence_entry["evidence_summary"],
                 "explanation": explanations[0][:350] if explanations else "",
             }
@@ -222,7 +234,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         house: round(sum(traits[name]["score"] for name in names) / len(names))
         for house, names in HOUSES.items()
     }
-    summary_parts = [report["summary"] for report in reports if report["summary"]]
+    summary_parts = [report["summary"] for _, report in reports if report["summary"]]
     return {
         "house": max(house_scores, key=house_scores.get),
         "house_scores": house_scores,
