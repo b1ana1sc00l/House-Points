@@ -25,8 +25,9 @@ For member names, ignore decorative Unicode font styling and letter case. The ro
 as valid names for the matching member. Recognise a plain-typed name even when the actual Discord
 name uses mathematical, script, bold, or other styled letters.
 Do not require the staff member to type the full display name. Match the name they use to the
-most likely roster member after font normalisation, and return that member's normalised
-display name or username as the target. Do not treat decorative font differences as different people.
+most likely roster member after font normalisation. If the match is through an alias, return that
+exact alias as the target; otherwise return the member's normalised display name or username.
+Do not treat decorative font differences as different people.
 Use action "remove" for any wording that means points should decrease, including lose, lost,
 take off, take away, deduct, subtract, minus, or dock. Use action "add" for any wording that
 means points should increase, including get, gets, give, award, add, gain, earn, or deserve.
