@@ -9,7 +9,7 @@ from discord.ext import commands
 
 from sorting import sort_messages, SortingError
 from storage import HOUSES
-from points_parser import interpret_point_message
+from points_parser import interpret_point_message, extract_member_aliases
 
 # Sorting scan controls. Excluded IDs are Discord channel/thread IDs, not names.
 # Add IDs here to keep specific channels out of every sorting scan.
@@ -514,14 +514,41 @@ class HouseCupCommands(commands.Cog):
     async def on_message(self, message: discord.Message):
         if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
             return
-        if not can_manage_points(message.author):
-            return
         if message.content.startswith(("!", "/", ".")):
             return
+        members = [m for m in message.guild.members if not m.bot]
         roster = [{"id": m.id, "display_name": m.display_name, "username": m.name,
                    "normalised_display_name": normalise(m.display_name),
-                   "normalised_username": normalise(m.name)}
-                  for m in message.guild.members if not m.bot]
+                   "normalised_username": normalise(m.name),
+                   "aliases": self.bot.storage.get_member_aliases(message.guild.id, m.id)}
+                  for m in members]
+
+        # Alias learning is available to everyone; point changes remain staff-only.
+        lower_content = message.content.casefold()
+        alias_cues = (" is ", " aka ", "also known as", "goes by", "call him",
+                      "call her", "call them", "we call", "nickname", "nicknamed")
+        if any(cue in lower_content for cue in alias_cues):
+            alias_data = await extract_member_aliases(
+                self.bot.config.groq_api_key, message.content, roster
+            )
+            if alias_data:
+                target_id = alias_data["user_id"]
+                saved = 0
+                for alias in alias_data["aliases"]:
+                    name_matches = [m for m in members if normalise(alias) in
+                                    {normalise(m.display_name), normalise(m.name)}]
+                    if name_matches and any(m.id != target_id for m in name_matches):
+                        continue
+                    if self.bot.storage.add_member_alias(message.guild.id, target_id, alias):
+                        saved += 1
+                if saved:
+                    logging.getLogger(__name__).info(
+                        "Learned %s aliases for guild=%s member=%s",
+                        saved, message.guild.id, target_id
+                    )
+
+        if not can_manage_points(message.author):
+            return
         parsed = await interpret_point_message(self.bot.config.groq_api_key, message.content,
                                                roster, [m.id for m in message.mentions])
         if not parsed:
@@ -539,11 +566,14 @@ class HouseCupCommands(commands.Cog):
                 target_member = message.guild.get_member(next(iter(mention_ids)))
             else:
                 needle = normalise(parsed["target"])
-                matches = [m for m in message.guild.members if not m.bot and
-                           needle in {normalise(m.display_name), normalise(m.name)}]
+                alias_ids = self.bot.storage.find_alias_user_ids(message.guild.id, parsed["target"])
+                matches = [m for m in members if m.id in alias_ids]
                 if not matches:
-                    matches = [m for m in message.guild.members if not m.bot and
-                               (needle in normalise(m.display_name) or needle in normalise(m.name))]
+                    matches = [m for m in members if needle in
+                               {normalise(m.display_name), normalise(m.name)}]
+                if not matches:
+                    matches = [m for m in members if needle in normalise(m.display_name)
+                               or needle in normalise(m.name)]
                 if len(matches) != 1:
                     await message.reply("I couldn't confidently identify that member. Please clarify their name or mention them.", mention_author=False)
                     return
