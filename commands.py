@@ -196,12 +196,6 @@ class HouseCupCommands(commands.Cog):
                     excluded_channels_skipped, messages_read, SORT_SCAN_MESSAGE_LIMIT,
                     matched_messages, bot_messages_skipped
                 )
-                for seconds, channel_name, count in sorted(slow_channels, reverse=True)[:5]:
-                    logger.info(
-                        "SORT SLOW_CHANNEL guild=%s member=%s channel=%s messages_read=%s seconds=%.2f",
-                        interaction.guild.id, member.id, channel_name, count, seconds
-                    )
-
                 stage = "message sampling"
                 sampling_started = time.perf_counter()
                 newly_found = sum(len(messages) for messages in messages_by_channel.values())
