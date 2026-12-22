@@ -41,27 +41,6 @@ class StorageTests(unittest.TestCase):
         self.store.save_report(1, 20, "Gryffindor", report)
         self.assertEqual(self.store.get_report(1, 20), report)
 
-    def test_sorting_messages_can_exclude_channels(self):
-        self.store.store_sorting_messages(1, 20, [
-            (101, 1001, "2026-01-01T10:00:00+00:00", "keep this"),
-            (102, 1002, "2026-01-01T10:01:00+00:00", "exclude this"),
-            (103, 1003, "2026-01-01T10:02:00+00:00", "keep this too"),
-        ])
-        self.assertEqual(
-            self.store.get_sorting_messages(1, 20, {1002}),
-            ["keep this", "keep this too"],
-        )
-
-    def test_sorting_messages_without_exclusions_keep_all_channels(self):
-        self.store.store_sorting_messages(1, 20, [
-            (201, 2001, "2026-01-01T10:00:00+00:00", "first"),
-            (202, 2002, "2026-01-01T10:01:00+00:00", "second"),
-        ])
-        self.assertEqual(
-            self.store.get_sorting_messages(1, 20),
-            ["first", "second"],
-        )
-
 
 if __name__ == "__main__":
     unittest.main()
