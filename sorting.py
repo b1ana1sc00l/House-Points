@@ -26,7 +26,7 @@ class SortingError(Exception):
     pass
 
 
-def _clean_report(raw: dict, source_messages: list[str]) -> dict:
+def _clean_report(raw: dict) -> dict:
     traits = {}
     for house, names in HOUSES.items():
         for trait in names:
@@ -78,7 +78,9 @@ def _make_batches(username: str, messages: list[str]):
 
 
 def _make_prompt(username: str, messages: list[str]) -> str:
-    transcript = "\n".join(f"- {message[:700]}" for message in messages)
+    # JSON encoding keeps user-controlled delimiters and line breaks inside data.
+    transcript = json.dumps([message[:700] for message in messages], ensure_ascii=False)
+    safe_username = json.dumps(username, ensure_ascii=False)
     return f"""
 You are helping with a light-hearted Harry Potter house sorting game.
 Assess the supplied Discord messages for these 12 fictional traits:
@@ -193,7 +195,7 @@ async def sort_messages(api_key: str, username: str, messages: list[str]) -> dic
         try:
             completion = await asyncio.to_thread(request, _make_prompt(username, batch))
             raw = json.loads(completion.choices[0].message.content)
-            reports.append((len(batch), _clean_report(raw, batch)))
+            reports.append((len(batch), _clean_report(raw)))
         except SortingError:
             raise
         except Exception as exc:
