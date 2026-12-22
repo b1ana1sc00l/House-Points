@@ -13,17 +13,17 @@ from points_parser import interpret_point_message
 
 # Sorting scan controls. Excluded IDs are Discord channel/thread IDs, not names.
 # Add IDs here to keep specific channels out of every sorting scan.
-SORT_EXCLUDED_CHANNEL_IDS: set[int] = set(1558370388994555955,
-                                         1569874460494921818,
-                                         1575343133367996478,
-                                         1575343272618885150,
-                                         1539879045993336852,
-                                         1579237468975272098,
-                                         1579237652979388507,
-                                         1536262005953134663,
-                                         1573246976139460659,
-                                         1573248735092146237,
-                                         )
+SORT_EXCLUDED_CHANNEL_IDS: set[int] = (1558370388994555955,
+                                       1569874460494921818,
+                                       1575343133367996478,
+                                       1575343272618885150,
+                                       1539879045993336852,
+                                       1579237468975272098,
+                                       1579237652979388507,
+                                       1536262005953134663,
+                                       1573246976139460659,
+                                       1573248735092146237,
+                                       )
 
 # Maximum messages inspected across all accessible channels in one /sort run.
 SORT_SCAN_MESSAGE_LIMIT = 12000
