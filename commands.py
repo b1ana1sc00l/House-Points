@@ -177,11 +177,11 @@ class HouseCupCommands(commands.Cog):
                     interaction.guild.id, member.id, time.perf_counter() - sampling_started,
                     newly_found, newly_stored, total_found
                 )
-                if len(source_messages) < 20:
+                if not source_messages:
                     return await interaction.followup.send(
-                        f"I found {len(source_messages)} readable text message(s) from {member.mention} "
-                        f"across {scanned_channels} channel/thread(s). At least 20 are needed. "
-                        "Check my View Channel, Read Message History and Message Content Intent permissions.",
+                        f"I couldn't find any readable text messages from {member.mention} "
+                        f"across {scanned_channels} channel/thread(s). Check my View Channel, "
+                        "Read Message History and Message Content Intent permissions.",
                         ephemeral=True,
                     )
                 stage = "Groq assessment"
