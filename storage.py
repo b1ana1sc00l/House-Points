@@ -87,6 +87,16 @@ class Storage:
                     stored_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (guild_id, user_id, message_id)
                 );
+                CREATE TABLE IF NOT EXISTS member_aliases (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    alias TEXT NOT NULL,
+                    normalised_alias TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (guild_id, user_id, normalised_alias)
+                );
+                CREATE INDEX IF NOT EXISTS idx_member_aliases_lookup
+                ON member_aliases (guild_id, normalised_alias);
                 CREATE INDEX IF NOT EXISTS idx_sorting_messages_user_time
                 ON sorting_messages (guild_id, user_id, message_created_at);
             """)
@@ -244,6 +254,42 @@ class Storage:
                 (guild_id, user_id),
             ).fetchall()
             return [row["content"] for row in rows]
+
+    def add_member_alias(self, guild_id: int, user_id: int, alias: str) -> bool:
+        """Save an unambiguous alias for a member in this server."""
+        alias = " ".join(alias.strip().split())[:80]
+        normalised_alias = alias.casefold()
+        if not alias or len(normalised_alias) < 2:
+            return False
+        with self._lock, self._db() as db:
+            conflict = db.execute(
+                "SELECT user_id FROM member_aliases WHERE guild_id=? AND normalised_alias=?",
+                (guild_id, normalised_alias),
+            ).fetchone()
+            if conflict and int(conflict["user_id"]) != user_id:
+                return False
+            db.execute(
+                """INSERT OR IGNORE INTO member_aliases
+                   (guild_id, user_id, alias, normalised_alias) VALUES (?, ?, ?, ?)""",
+                (guild_id, user_id, alias, normalised_alias),
+            )
+            return True
+
+    def get_member_aliases(self, guild_id: int, user_id: int) -> list[str]:
+        with self._lock, self._db() as db:
+            rows = db.execute(
+                "SELECT alias FROM member_aliases WHERE guild_id=? AND user_id=? ORDER BY created_at, alias",
+                (guild_id, user_id),
+            ).fetchall()
+            return [row["alias"] for row in rows]
+
+    def find_alias_user_ids(self, guild_id: int, alias: str) -> list[int]:
+        with self._lock, self._db() as db:
+            rows = db.execute(
+                "SELECT user_id FROM member_aliases WHERE guild_id=? AND normalised_alias=?",
+                (guild_id, " ".join(alias.casefold().split())),
+            ).fetchall()
+            return [int(row["user_id"]) for row in rows]
 
     def claim_point_message(self, guild_id: int, message_id: int) -> bool:
         """Atomically claim a Discord message so it cannot award points twice."""
