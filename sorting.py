@@ -128,10 +128,10 @@ JSON schema:
 
 
 async def sort_messages(api_key: str, username: str, messages: list[str]) -> dict:
-    if len(messages) < 5:
+    if not messages:
         raise SortingError(
-            "I couldn't find enough accessible messages to sort this member. "
-            "They need at least five messages in channels I can read."
+            "I couldn't find any accessible text messages to sort this member. "
+            "The bot needs at least one readable message."
         )
 
     def request(prompt: str):
