@@ -36,6 +36,17 @@ class StorageTests(unittest.TestCase):
         )
         self.assertEqual(self.store.get_house_points(1, "Slytherin"), -4)
 
+    def test_member_aliases_are_saved_and_found(self):
+        self.assertTrue(self.store.add_member_alias(1, 20, "Taco"))
+        self.assertTrue(self.store.add_member_alias(1, 20, "👑"))
+        self.assertEqual(self.store.get_member_aliases(1, 20), ["Taco", "👑"])
+        self.assertEqual(self.store.find_alias_user_ids(1, "taco"), [20])
+
+    def test_alias_cannot_be_claimed_by_two_members(self):
+        self.assertTrue(self.store.add_member_alias(1, 20, "King"))
+        self.assertFalse(self.store.add_member_alias(1, 30, "king"))
+        self.assertEqual(self.store.find_alias_user_ids(1, "King"), [20])
+
     def test_report_is_saved_and_retrieved(self):
         report = {"house": "Gryffindor", "house_scores": {"Gryffindor": 80}}
         self.store.save_report(1, 20, "Gryffindor", report)
